@@ -268,7 +268,7 @@
     <div class="auth-card">
       <h2>パスワードを入力</h2>
       <p>初回のみ入力が必要です（端末に保存されます）</p>
-      <input type="password" id="authInput" placeholder="合言葉を入力" style="margin-bottom:12px;">
+      <input type="password" id="authInput" placeholder="パスワードを入力" style="margin-bottom:12px;">
       <button id="btnAuthSubmit" class="btn btn-primary btn-full" data-action="submit-auth">ログイン</button>
     </div>
   </div>
@@ -375,7 +375,7 @@
         <div class="section-title">データ同期・認証</div>
         <div class="actions">
           <button class="btn btn-secondary btn-sm" style="flex:1;" data-action="force-sync">最新データを再取得</button>
-          <button class="btn btn-danger-soft btn-sm" style="flex:1;" data-action="logout">合言葉リセット</button>
+          <button class="btn btn-danger-soft btn-sm" style="flex:1;" data-action="logout">パスワードリセット</button>
         </div>
       </div>
     </section>
@@ -421,7 +421,7 @@
 
   <script>
     // ★ここに自分のGASデプロイURL（末尾 /exec）を貼り付けてください
-    const GAS_API_URL = "https://script.google.com/macros/s/ここに自分のID/exec";
+    const GAS_API_URL = "https://script.google.com/macros/s/AKfycbzjYzHMBYYEDnfdFPMJ65gDHAK-TrFGKilRJyVngTtuFe4Ih_9_gyfzg0o4m770ijsFWQ/exec";
     const CACHE_KEY = 'home_stock_cache_v1';
 
     if ('serviceWorker' in navigator) {
@@ -470,7 +470,7 @@
     const callServer = async (action, ...args) => {
       if (!store.token) {
         showAuthOverlay();
-        throw new Error('合言葉を入力してください');
+        throw new Error('パスワードを入力してください');
       }
       setSyncing(1);
       try {
@@ -1083,7 +1083,7 @@
 
       if (action === 'submit-auth') {
         const val = document.getElementById('authInput').value.trim();
-        if (!val) { showToast('合言葉を入力してください'); return; }
+        if (!val) { showToast('パスワードを入力してください'); return; }
         store.token = val;
         target.disabled = true; target.textContent = '確認中...';
         try {
