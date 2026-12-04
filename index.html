@@ -1,0 +1,1470 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f2f2f7">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="manifest" href="./manifest.json">
+  <title>消耗品・在庫管理</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    :root {
+      --primary: #007aff;
+      --primary-soft: rgba(0, 122, 255, 0.1);
+      --success: #34c759;
+      --danger: #ff3b30;
+      --danger-soft: rgba(255, 59, 48, 0.1);
+      --warning: #ff9500;
+      --warning-soft: rgba(255, 149, 0, 0.12);
+      --purple: #5856d6;
+      --purple-soft: rgba(88, 86, 214, 0.1);
+      --bg: #f2f2f7;
+      --surface: #ffffff;
+      --text: #1c1c1e;
+      --muted: #8e8e93;
+      --border: rgba(60, 60, 67, 0.12);
+      --radius-lg: 16px;
+      --radius-md: 12px;
+      --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.04);
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text);
+      margin: 0; padding: 0 0 calc(92px + env(safe-area-inset-bottom));
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .auth-overlay {
+      position: fixed; inset: 0; z-index: 3000;
+      background: var(--bg); display: flex; align-items: center; justify-content: center; padding: 24px;
+    }
+    .auth-card {
+      background: var(--surface); width: 100%; max-width: 360px;
+      border-radius: 20px; padding: 24px 20px; box-shadow: 0 8px 28px rgba(0,0,0,0.08); text-align: center;
+    }
+    .auth-card h2 { margin: 0 0 8px; font-size: 19px; }
+    .auth-card p { margin: 0 0 18px; font-size: 13px; color: var(--muted); }
+
+    .app-header {
+      position: sticky; top: 0; z-index: 100;
+      background: rgba(242, 242, 247, 0.85);
+      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+      border-bottom: 0.5px solid var(--border);
+      padding: 12px 16px; display: flex; justify-content: space-between; align-items: center;
+    }
+    .header-left { display: flex; align-items: center; gap: 8px; }
+    .app-title { font-size: 18px; font-weight: 700; letter-spacing: -0.3px; margin: 0; }
+    .sync-pill {
+      font-size: 11px; font-weight: 600; color: var(--muted);
+      display: inline-flex; align-items: center; gap: 4px;
+      opacity: 0; transition: opacity 0.2s;
+    }
+    .sync-pill.active { opacity: 1; }
+    .sync-dot {
+      width: 7px; height: 7px; border-radius: 50%; background: var(--primary);
+      animation: pulse 1s infinite;
+    }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+    .user-pill {
+      appearance: none; -webkit-appearance: none;
+      background: var(--surface); border: 0.5px solid var(--border);
+      border-radius: 20px; padding: 6px 14px;
+      font-size: 13px; font-weight: 600; color: var(--text); max-width: 140px;
+    }
+
+    .container { padding: 12px 16px 0; max-width: 600px; margin: 0 auto; }
+
+    input[type="text"], input[type="password"], input[type="number"], select {
+      width: 100%; padding: 12px 14px; border-radius: var(--radius-md);
+      border: 1px solid var(--border); background: var(--surface);
+      font-size: 16px; color: var(--text); outline: none;
+    }
+    input:focus, select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+
+    .unplaced-banner {
+      background: var(--warning-soft); border: 1px solid rgba(255, 149, 0, 0.3);
+      border-radius: var(--radius-md); padding: 12px 14px; margin-bottom: 12px;
+      display: flex; justify-content: space-between; align-items: center; gap: 10px; cursor: pointer;
+    }
+    .unplaced-banner strong { color: #b25000; font-size: 13px; display: block; }
+    .unplaced-banner span { color: #8c4a00; font-size: 11px; }
+
+    .segmented {
+      display: flex; background: rgba(118, 118, 128, 0.14);
+      border-radius: 12px; padding: 3px; margin-bottom: 12px;
+    }
+    .seg-btn {
+      flex: 1; border: none; background: transparent; padding: 9px 8px;
+      border-radius: 9px; font-size: 13px; font-weight: 700; color: #48484a; cursor: pointer;
+    }
+    .seg-btn.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+
+    .search-wrap { position: relative; margin-bottom: 10px; }
+    .search-wrap svg {
+      position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
+      color: var(--muted); width: 18px; height: 18px; pointer-events: none;
+    }
+    .search-input {
+      padding: 10px 14px 10px 38px !important;
+      background: rgba(118, 118, 128, 0.12) !important;
+      border: none !important; border-radius: 12px !important; font-size: 15px !important;
+    }
+
+    .chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 12px; scrollbar-width: none; }
+    .chips::-webkit-scrollbar { display: none; }
+    .chip {
+      padding: 7px 14px; border-radius: 20px; background: var(--surface);
+      border: 0.5px solid var(--border); font-size: 13px; font-weight: 600;
+      color: #3a3a3c; white-space: nowrap; cursor: pointer;
+    }
+    .chip.active { background: var(--text); color: #fff; border-color: var(--text); }
+
+    .card {
+      background: var(--surface); border-radius: var(--radius-lg);
+      padding: 16px; margin-bottom: 12px; box-shadow: var(--shadow-sm);
+    }
+    .card-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .badges { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .badge { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 6px; }
+    .badge-cat { background: var(--bg); color: #48484a; }
+    .badge-stock { background: var(--primary-soft); color: var(--primary); }
+    .badge-low { background: var(--danger-soft); color: var(--danger); }
+    .badge-loc { background: var(--purple-soft); color: var(--purple); }
+
+    .remain-tag { font-size: 13px; font-weight: 700; white-space: nowrap; }
+    .card-title { font-size: 17px; font-weight: 700; letter-spacing: -0.2px; margin: 0 0 4px; }
+    .card-meta { font-size: 12px; color: var(--muted); line-height: 1.5; margin-bottom: 10px; }
+    .price-pill {
+      display: inline-flex; margin-top: 6px; font-size: 12px; font-weight: 600;
+      color: var(--primary); background: var(--primary-soft); padding: 4px 10px; border-radius: 8px;
+    }
+
+    .lot-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+    .lot-pill {
+      font-size: 11px; font-weight: 600; color: #3a3a3c; background: var(--bg);
+      padding: 5px 10px; border-radius: 10px; border: 0.5px solid var(--border); cursor: pointer;
+    }
+    .progress-track { width: 100%; height: 6px; background: var(--bg); border-radius: 99px; overflow: hidden; margin-bottom: 14px; }
+    .progress-fill { height: 100%; border-radius: 99px; transition: width 0.3s ease; }
+
+    .actions { display: flex; gap: 8px; }
+    .btn {
+      flex: 1; min-height: 44px; border: none; border-radius: var(--radius-md);
+      padding: 10px 14px; font-size: 14px; font-weight: 700; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      transition: transform 0.12s, opacity 0.15s;
+    }
+    .btn:active:not(:disabled) { transform: scale(0.97); opacity: 0.9; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-success { background: var(--success); color: #fff; }
+    .btn-secondary { background: var(--bg); color: var(--text); }
+    .btn-danger-soft { background: var(--danger-soft); color: var(--danger); }
+    .btn-sm { min-height: 36px; padding: 6px 12px; font-size: 12px; flex: none; border-radius: 10px; }
+    .btn-full { width: 100%; margin-top: 10px; }
+
+    .control-box { background: var(--bg); border-radius: var(--radius-md); padding: 12px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .control-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .inline-field { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: #3a3a3c; }
+    .inline-field input { width: 88px; padding: 8px 10px; text-align: right; }
+    .inline-field select { padding: 8px 10px; font-size: 14px; }
+
+    .stepper { display: inline-flex; align-items: center; background: var(--surface); border-radius: 10px; border: 0.5px solid var(--border); overflow: hidden; }
+    .step-btn { width: 36px; height: 36px; border: none; background: transparent; font-size: 18px; font-weight: 600; color: var(--primary); cursor: pointer; }
+    .step-val { min-width: 30px; text-align: center; font-size: 15px; font-weight: 700; }
+
+    .section-title { font-size: 15px; font-weight: 700; margin: 0 0 10px; }
+    .form-group { margin-bottom: 12px; }
+    .form-group label { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 6px; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .input-with-unit { display: flex; gap: 6px; }
+    .input-with-unit input { flex: 1; min-width: 0; }
+    .input-with-unit select { width: 88px; }
+
+    .list-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 0.5px solid var(--border); gap: 10px; }
+    .list-row:last-child { border-bottom: none; padding-bottom: 0; }
+
+    .bottom-nav {
+      position: fixed; bottom: 0; left: 0; right: 0; z-index: 200;
+      background: rgba(255, 255, 255, 0.9);
+      backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+      border-top: 0.5px solid var(--border);
+      display: flex; align-items: flex-end;
+      padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+    }
+    .nav-item {
+      flex: 1; border: none; background: transparent;
+      display: flex; flex-direction: column; align-items: center; gap: 3px;
+      padding: 4px 0; color: var(--muted); font-size: 10px; font-weight: 600;
+      cursor: pointer; position: relative;
+    }
+    .nav-item svg { width: 22px; height: 22px; stroke-width: 2; }
+    .nav-item.active { color: var(--primary); }
+    .nav-scan-fab {
+      width: 48px; height: 48px; border-radius: 50%;
+      background: var(--primary); color: #fff;
+      display: flex; align-items: center; justify-content: center;
+      margin-top: -18px; box-shadow: 0 4px 12px rgba(0, 122, 255, 0.35);
+    }
+    .nav-badge {
+      position: absolute; top: 0; right: calc(50% - 20px);
+      background: var(--danger); color: #fff; font-size: 10px; font-weight: 700;
+      min-width: 17px; height: 17px; line-height: 17px; padding: 0 5px;
+      border-radius: 99px; border: 1.5px solid #fff;
+    }
+
+    .sheet-backdrop {
+      position: fixed; inset: 0; z-index: 1000; background: rgba(0, 0, 0, 0.45);
+      display: flex; align-items: flex-end; justify-content: center;
+      opacity: 0; pointer-events: none; transition: opacity 0.22s ease;
+    }
+    .sheet-backdrop.open { opacity: 1; pointer-events: auto; }
+    .sheet-panel {
+      background: var(--surface); width: 100%; max-width: 520px;
+      border-radius: 22px 22px 0 0;
+      padding: 10px 18px calc(24px + env(safe-area-inset-bottom));
+      max-height: 88vh; overflow-y: auto;
+      transform: translateY(100%); transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .sheet-backdrop.open .sheet-panel { transform: translateY(0); }
+    .sheet-handle { width: 36px; height: 4px; background: #d1d1d6; border-radius: 99px; margin: 0 auto 14px; }
+    .sheet-title { font-size: 17px; font-weight: 700; margin: 0 0 4px; }
+    .sheet-sub { font-size: 13px; color: var(--muted); margin: 0 0 14px; }
+
+    .lot-option {
+      width: 100%; text-align: left; background: var(--bg); border: none;
+      border-radius: var(--radius-md); padding: 14px; margin-bottom: 10px;
+      display: flex; justify-content: space-between; align-items: center; cursor: pointer;
+    }
+
+    .skeleton {
+      height: 120px; border-radius: var(--radius-lg); margin-bottom: 12px;
+      background: linear-gradient(90deg, #e5e5ea 25%, #f2f2f7 50%, #e5e5ea 75%);
+      background-size: 200% 100%; animation: shimmer 1.4s infinite;
+    }
+    @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+
+    .toast {
+      position: fixed; bottom: calc(92px + env(safe-area-inset-bottom)); left: 50%;
+      transform: translateX(-50%) translateY(16px);
+      background: rgba(28, 28, 30, 0.92); color: #fff;
+      padding: 10px 18px; border-radius: 99px; font-size: 13px; font-weight: 600;
+      z-index: 4000; opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s;
+      white-space: nowrap; max-width: 90vw; overflow: hidden; text-overflow: ellipsis;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    .empty-state { text-align: center; padding: 48px 20px; color: var(--muted); font-size: 14px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="authOverlay" class="auth-overlay hidden">
+    <div class="auth-card">
+      <h2>パスワードを入力</h2>
+      <p>初回のみ入力が必要です（端末に保存されます）</p>
+      <input type="password" id="authInput" placeholder="合言葉を入力" style="margin-bottom:12px;">
+      <button id="btnAuthSubmit" class="btn btn-primary btn-full" data-action="submit-auth">ログイン</button>
+    </div>
+  </div>
+
+  <header class="app-header">
+    <div class="header-left">
+      <h1 class="app-title" id="headerTitle">在庫・消費</h1>
+      <span id="syncPill" class="sync-pill"><span class="sync-dot"></span>同期中</span>
+    </div>
+    <select id="userSelect" class="user-pill"></select>
+  </header>
+
+  <main class="container">
+    <!-- ① 在庫・消費 -->
+    <section id="viewStock">
+      <div id="unplacedBanner" class="unplaced-banner hidden" data-action="switch-view" data-view="loc">
+        <div>
+          <strong id="unplacedBannerTitle">未収納の在庫があります</strong>
+          <span>棚・箱のQRを読むか、場所タブからまとめて収納できます</span>
+        </div>
+        <span style="font-weight:700; color:#b25000;">収納 ➔</span>
+      </div>
+      <div class="search-wrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input type="text" id="stockSearch" class="search-input" placeholder="商品名・場所・メモで検索">
+      </div>
+      <div id="catChips" class="chips"></div>
+      <div id="stockList">
+        <div class="skeleton"></div>
+        <div class="skeleton"></div>
+      </div>
+    </section>
+
+    <!-- ② 買い物 -->
+    <section id="viewBuy" class="hidden">
+      <div id="buyList"></div>
+    </section>
+
+    <!-- ③ スキャン -->
+    <section id="viewScan" class="hidden">
+      <div class="segmented">
+        <button type="button" class="seg-btn active" data-action="set-scan-mode" data-mode="buy">買う・登録</button>
+        <button type="button" class="seg-btn" data-action="set-scan-mode" data-mode="use">使う（開封）</button>
+      </div>
+
+      <div class="card">
+        <div id="scanGuide" class="card-meta" style="margin-bottom:10px;"></div>
+        <div id="scanContextBox" class="hidden" style="margin-bottom:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; background:var(--purple-soft); color:var(--purple); padding:8px 12px; border-radius:10px; font-size:13px; font-weight:700;">
+            <span id="scanContextLabel">取り出し元：指定なし</span>
+            <button type="button" class="btn btn-secondary btn-sm" style="min-height:28px; padding:2px 8px;" data-action="clear-scan-loc">解除</button>
+          </div>
+        </div>
+        <div id="qrReader" style="width:100%; border-radius:12px; overflow:hidden; background:#000; min-height:220px; margin-bottom:10px;"></div>
+        <div class="actions">
+          <button id="btnToggleCam" class="btn btn-primary" data-action="toggle-camera">カメラ停止</button>
+          <button class="btn btn-secondary" data-action="open-new-product">手入力で新規登録</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ④ 場所 -->
+    <section id="viewLoc" class="hidden">
+      <div class="card">
+        <div class="card-header" style="margin-bottom:8px;">
+          <div class="section-title" style="margin:0;">棚・箱を選択</div>
+          <button class="btn btn-secondary btn-sm" data-action="open-add-loc">＋ 追加</button>
+        </div>
+        <select id="locSelectFilter"></select>
+      </div>
+      <div id="locDetailArea"></div>
+    </section>
+
+    <!-- ⑤ 設定 -->
+    <section id="viewSettings" class="hidden">
+      <div class="card">
+        <div class="section-title">QRラベル印刷用CSV出力</div>
+        <div class="card-meta">テプラ・ピータッチ等の流し込み印刷にそのまま使えます。</div>
+        <div class="actions">
+          <button class="btn btn-secondary btn-sm" style="flex:1;" data-action="export-loc-csv">場所QR用CSV</button>
+          <button class="btn btn-secondary btn-sm" style="flex:1;" data-action="export-prod-csv">商品QR用CSV</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header" style="margin-bottom:8px;">
+          <div class="section-title" style="margin:0;">ユーザー管理・専用URL</div>
+          <button class="btn btn-secondary btn-sm" data-action="open-add-user">＋ 追加</button>
+        </div>
+        <div class="card-meta">専用URLを家族のスマホで開くと、そのユーザーが自動選択されます。</div>
+        <div id="userListArea"></div>
+      </div>
+
+      <div class="card">
+        <div class="section-title">カテゴリを追加</div>
+        <div style="display:flex; gap:8px;">
+          <input type="text" id="addCatName" placeholder="例：ペット・ベビー用品" style="flex:1;">
+          <button id="btnSaveCat" class="btn btn-success btn-sm" style="min-height:44px;" data-action="submit-category">追加</button>
+        </div>
+        <div id="currentCatsText" style="font-size:12px; color:var(--muted); margin-top:8px;"></div>
+      </div>
+
+      <div class="card">
+        <div class="section-title">データ同期・認証</div>
+        <div class="actions">
+          <button class="btn btn-secondary btn-sm" style="flex:1;" data-action="force-sync">最新データを再取得</button>
+          <button class="btn btn-danger-soft btn-sm" style="flex:1;" data-action="logout">合言葉リセット</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav">
+    <button class="nav-item active" data-action="switch-view" data-view="stock">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+      <span>在庫</span>
+    </button>
+    <button class="nav-item" data-action="switch-view" data-view="buy">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></svg>
+      <span>買い物</span>
+      <span id="buyCountBadge" class="nav-badge hidden">0</span>
+    </button>
+    <button class="nav-item" data-action="switch-view" data-view="scan">
+      <div class="nav-scan-fab">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg>
+      </div>
+      <span>スキャン</span>
+    </button>
+    <button class="nav-item" data-action="switch-view" data-view="loc">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+      <span>場所</span>
+    </button>
+    <button class="nav-item" data-action="switch-view" data-view="settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+      <span>設定</span>
+    </button>
+  </nav>
+
+  <div id="sheetBackdrop" class="sheet-backdrop" data-action="close-sheet">
+    <div class="sheet-panel">
+      <div class="sheet-handle"></div>
+      <div id="sheetTitle" class="sheet-title"></div>
+      <div id="sheetSub" class="sheet-sub"></div>
+      <div id="sheetBody"></div>
+      <button class="btn btn-secondary btn-full" data-action="close-sheet">閉じる</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    // ★ここに自分のGASデプロイURL（末尾 /exec）を貼り付けてください
+    const GAS_API_URL = "https://script.google.com/macros/s/ここに自分のID/exec";
+    const CACHE_KEY = 'home_stock_cache_v1';
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+
+    const params = new URLSearchParams(location.search);
+    const URL_USER = (params.get('user') || '').trim();
+    const URL_LOC = (params.get('loc') || '').trim();
+    const APP_BASE_URL = location.origin + location.pathname;
+    const VIEW_TITLES = { stock: '在庫・消費', buy: '買い物リスト', scan: 'スキャン', loc: '保管場所', settings: '設定' };
+
+    const store = {
+      token: localStorage.getItem('home_stock_token') || '',
+      data: { categories: [], users: [], locations: [], products: [] },
+      view: 'stock',
+      selectedCat: 'ALL',
+      searchQuery: '',
+      selectedLocId: URL_LOC || '',
+      selectedUserId: '',
+      scanMode: 'buy',
+      scanUseLocId: '',
+      firstLoad: true,
+      pendingCount: 0,
+      syncSeq: 0
+    };
+
+    const setSyncing = (delta) => {
+      store.pendingCount = Math.max(0, store.pendingCount + delta);
+      document.getElementById('syncPill').classList.toggle('active', store.pendingCount > 0);
+    };
+
+    const saveCache = (data) => {
+      try { localStorage.setItem(CACHE_KEY, JSON.stringify(data)); } catch {}
+    };
+
+    const loadCache = () => {
+      try {
+        const raw = localStorage.getItem(CACHE_KEY);
+        return raw ? JSON.parse(raw) : null;
+      } catch { return null; }
+    };
+
+    const callServer = async (action, ...args) => {
+      if (!store.token) {
+        showAuthOverlay();
+        throw new Error('合言葉を入力してください');
+      }
+      setSyncing(1);
+      try {
+        const res = await fetch(GAS_API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ token: store.token, action, args })
+        });
+        const json = await res.json();
+        if (!json.ok) {
+          if (json.authError) {
+            localStorage.removeItem('home_stock_token');
+            store.token = '';
+            showAuthOverlay();
+          }
+          throw new Error(json.error || 'サーバーエラー');
+        }
+        return json.data;
+      } finally {
+        setSyncing(-1);
+      }
+    };
+
+    async function runOptimistic(mutateLocalFn, serverFn, successMsg, closeModal = false) {
+      const snapshot = JSON.parse(JSON.stringify(store.data));
+      const seq = ++store.syncSeq;
+
+      try {
+        mutateLocalFn(store.data);
+        if (closeModal) closeSheet();
+        saveCache(store.data);
+        renderAll();
+        showToast(successMsg);
+      } catch (e) {}
+
+      try {
+        const freshData = await serverFn();
+        if (seq === store.syncSeq) {
+          saveCache(freshData);
+          renderAll(freshData);
+        }
+        return true;
+      } catch (err) {
+        if (seq === store.syncSeq) {
+          store.data = snapshot;
+          saveCache(snapshot);
+          renderAll();
+        }
+        showToast('同期エラー（元に戻しました）: ' + (err?.message || '通信失敗'));
+        return false;
+      }
+    }
+
+    const showAuthOverlay = () => {
+      document.getElementById('authOverlay').classList.remove('hidden');
+      document.getElementById('authInput').focus();
+    };
+    const hideAuthOverlay = () => document.getElementById('authOverlay').classList.add('hidden');
+
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    const getUserId = () => document.getElementById('userSelect').value || '';
+
+    let toastTimer = null;
+    const showToast = (msg) => {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+    };
+
+    const openSheet = (title, sub, bodyHtml) => {
+      document.getElementById('sheetTitle').textContent = title;
+      document.getElementById('sheetSub').textContent = sub;
+      document.getElementById('sheetBody').innerHTML = bodyHtml;
+      document.getElementById('sheetBackdrop').classList.add('open');
+    };
+    const closeSheet = () => document.getElementById('sheetBackdrop').classList.remove('open');
+
+    const buildLocOptions = (selectedId, includeUnset = true) => {
+      let html = includeUnset ? '<option value="">未収納（あとで棚に入れる）</option>' : '';
+      html += store.data.locations.map(l => {
+        const p = l.type === '棚' ? '[棚] ' : '[箱] ';
+        return `<option value="${esc(l.locId)}" ${l.locId === selectedId ? 'selected' : ''}>${p}${esc(l.fullName)} (${esc(l.locId)})</option>`;
+      }).join('');
+      return html;
+    };
+
+    const formatLastPrice = (p) => {
+      if (!p.lastPrice) return '';
+      const u = p.lastPriceCap > 0 ? p.lastPrice / p.lastPriceCap : 0;
+      const uStr = u > 0 ? ` / ${u >= 10 ? Math.round(u) : u.toFixed(2)}円/${esc(p.unit)}` : '';
+      return `<div class="price-pill">前回 ${p.lastPrice.toLocaleString()}円（${p.lastPriceCap}${esc(p.unit)}${uStr}）</div>`;
+    };
+
+    function downloadCsv(filename, rows) {
+      const csv = rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+      const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename; document.body.appendChild(a); a.click();
+      document.body.removeChild(a); URL.revokeObjectURL(url);
+    }
+
+    const switchView = (view) => {
+      if (store.view === 'scan' && view !== 'scan') stopCamera();
+      store.view = view;
+      document.getElementById('headerTitle').textContent = VIEW_TITLES[view] || '';
+      ['stock', 'buy', 'scan', 'loc', 'settings'].forEach(v => {
+        const cap = v.charAt(0).toUpperCase() + v.slice(1);
+        document.getElementById('view' + cap).classList.toggle('hidden', v !== view);
+      });
+      document.querySelectorAll('.nav-item').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.view === view);
+      });
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      if (view === 'loc') renderLocView();
+      if (view === 'scan') { updateScanModeUI(); startCamera(); }
+    };
+
+    const renderAll = (newData) => {
+      if (newData) store.data = newData;
+      renderUsers();
+      renderCatChips();
+      renderStockList();
+      renderBuyList();
+      renderLocView();
+      document.getElementById('currentCatsText').textContent = '登録済み: ' + (store.data.categories.join(' / ') || 'なし');
+
+      if (store.firstLoad && URL_LOC) {
+        store.selectedLocId = URL_LOC;
+        switchView('loc');
+      }
+      store.firstLoad = false;
+    };
+
+    const renderUsers = () => {
+      const sel = document.getElementById('userSelect');
+      const users = store.data.users.length ? store.data.users : [{ userId: 'U-01', name: '自分' }];
+
+      if (store.firstLoad) {
+        const saved = localStorage.getItem('chore_user_id');
+        if (URL_USER && users.some(u => u.userId === URL_USER)) {
+          store.selectedUserId = URL_USER;
+          localStorage.setItem('chore_user_id', URL_USER);
+        } else if (saved && users.some(u => u.userId === saved)) {
+          store.selectedUserId = saved;
+        } else {
+          store.selectedUserId = users[0].userId;
+        }
+      } else if (!users.some(u => u.userId === store.selectedUserId)) {
+        store.selectedUserId = users[0].userId;
+      }
+
+      sel.innerHTML = users.map(u =>
+        `<option value="${esc(u.userId)}" ${u.userId === store.selectedUserId ? 'selected' : ''}>${esc(u.name)}</option>`
+      ).join('');
+
+      const area = document.getElementById('userListArea');
+      if (!store.data.users.length) {
+        area.innerHTML = '<div style="font-size:13px; color:var(--muted);">ユーザー未登録</div>';
+        return;
+      }
+      area.innerHTML = store.data.users.map(u => {
+        const url = `${APP_BASE_URL}?user=${encodeURIComponent(u.userId)}`;
+        return `
+          <div class="list-row">
+            <div>
+              <div style="font-weight:700; font-size:15px;">${esc(u.name)} <span class="badge badge-cat">${esc(u.userId)}</span></div>
+              <div style="font-size:11px; color:var(--muted);">?user=${esc(u.userId)}</div>
+            </div>
+            <button class="btn btn-secondary btn-sm" data-action="copy-url" data-url="${esc(url)}" data-msg="${esc(u.name)}さんの専用URLをコピーしました">URLコピー</button>
+          </div>
+        `;
+      }).join('');
+    };
+
+    const renderCatChips = () => {
+      const cats = ['ALL', ...store.data.categories];
+      document.getElementById('catChips').innerHTML = cats.map((c, idx) => {
+        const count = c === 'ALL' ? store.data.products.length : store.data.products.filter(p => p.category === c).length;
+        return `<button type="button" class="chip ${store.selectedCat === c ? 'active' : ''}" data-action="select-cat" data-idx="${idx}">${c === 'ALL' ? 'すべて' : esc(c)} (${count})</button>`;
+      }).join('');
+    };
+
+    const renderStockList = () => {
+      let unplacedCount = 0;
+      store.data.products.forEach(p => p.unopenedLots.forEach(l => { if (!l.locId) unplacedCount++; }));
+      const banner = document.getElementById('unplacedBanner');
+      banner.classList.toggle('hidden', unplacedCount === 0);
+      if (unplacedCount > 0) {
+        document.getElementById('unplacedBannerTitle').textContent = `未収納の在庫が ${unplacedCount}個 あります`;
+      }
+
+      const list = document.getElementById('stockList');
+      const q = store.searchQuery.toLowerCase();
+      const filtered = store.data.products.filter(p => {
+        if (store.selectedCat !== 'ALL' && p.category !== store.selectedCat) return false;
+        if (!q) return true;
+        const locs = p.unopenedLots.map(l => l.locName).join(' ');
+        return (p.name + ' ' + p.memo + ' ' + locs).toLowerCase().includes(q);
+      });
+
+      if (!filtered.length) {
+        list.innerHTML = '<div class="empty-state">該当する消耗品がありません</div>';
+        return;
+      }
+
+      list.innerHTML = filtered.map(p => {
+        let color = 'var(--success)', statusText = `あと約${p.remainDays}日`;
+        if (!p.activeLot) { color = 'var(--danger)'; statusText = '未セット'; }
+        else if (p.remainDays <= 0) { color = 'var(--danger)'; statusText = p.remainDays === 0 ? 'そろそろ空' : `${Math.abs(p.remainDays)}日超過`; }
+        else if (p.remainDays <= 5) { color = 'var(--warning)'; }
+
+        const lotPills = p.unopenedLots.map(l => {
+          const loc = l.locName ? ` / ${esc(l.locName)}` : ' / 未収納';
+          return `<button type="button" class="lot-pill" data-action="open-move-lot" data-prod-id="${esc(p.prodId)}" data-lot-id="${esc(l.lotId)}">${l.capacity}${esc(p.unit)}${loc}</button>`;
+        }).join('');
+
+        let mainBtn = p.unopenedCount > 0
+          ? `<button class="btn btn-primary" data-action="open-lot" data-prod-id="${esc(p.prodId)}">新品を開封</button>`
+          : (p.activeLot
+            ? `<button class="btn btn-danger-soft" data-action="finish-lot" data-prod-id="${esc(p.prodId)}">使い切った</button>`
+            : `<button class="btn btn-secondary" disabled>在庫なし</button>`);
+
+        return `
+          <article class="card">
+            <div class="card-header">
+              <div class="badges">
+                <span class="badge badge-cat">${esc(p.category)}</span>
+                <span class="badge ${p.needBuy ? 'badge-low' : 'badge-stock'}">${p.needBuy ? `要購入・未開封 ${p.unopenedCount}個` : `未開封 ${p.unopenedCount}個 (計約${p.totalRemainDays}日)`}</span>
+              </div>
+              <span class="remain-tag" style="color:${color};">${statusText}</span>
+            </div>
+            <h2 class="card-title">${esc(p.name)}</h2>
+            <div class="card-meta">${p.activeLot ? `開封中 ${p.activeLot.capacity}${esc(p.unit)}（目安 ${esc(p.nextEmptyStr)}｜${esc(p.dailyRateStr)}）` : `開封中なし（平均 ${esc(p.dailyRateStr)}）`}</div>
+            ${lotPills ? `<div class="lot-pills">${lotPills}</div>` : ''}
+            <div class="progress-track"><div class="progress-fill" style="width:${p.ratio}%; background:${color};"></div></div>
+            <div class="actions">
+              <button class="btn btn-secondary" style="flex:0.55;" data-action="open-restock" data-prod-id="${esc(p.prodId)}">＋ 補充</button>
+              ${mainBtn}
+            </div>
+          </article>
+        `;
+      }).join('');
+    };
+
+    const renderBuyList = () => {
+      const list = document.getElementById('buyList');
+      const badge = document.getElementById('buyCountBadge');
+      const targets = store.data.products.filter(p => p.needBuy);
+      badge.textContent = targets.length;
+      badge.classList.toggle('hidden', targets.length === 0);
+
+      if (!targets.length) {
+        list.innerHTML = '<div class="empty-state">今買う必要がある消耗品はありません</div>';
+        return;
+      }
+
+      list.innerHTML = targets.map(p => `
+        <article class="card">
+          <div class="card-header">
+            <span class="badge badge-cat">${esc(p.category)}</span>
+            <span class="badge badge-low">未開封 ${p.unopenedCount}個 (${p.unopenedTotalCap}${esc(p.unit)})</span>
+          </div>
+          <h2 class="card-title">${esc(p.name)}</h2>
+          <div class="card-meta">発注点：${p.threshold}${esc(p.unit)}以下${p.memo ? `<br>メモ：${esc(p.memo)}` : ''}${formatLastPrice(p)}</div>
+          <div class="control-box">
+            <div class="control-row">
+              <div class="inline-field">
+                <span>容量</span>
+                <input type="number" id="buyCap_${esc(p.prodId)}" value="${p.lastCapacity}" min="1" step="any" inputmode="decimal">
+                <span>${esc(p.unit)}</span>
+              </div>
+              <div class="stepper">
+                <button type="button" class="step-btn" data-action="step" data-target="buyQty_${esc(p.prodId)}" data-delta="-1">－</button>
+                <span id="buyQty_${esc(p.prodId)}" class="step-val">1</span>
+                <button type="button" class="step-btn" data-action="step" data-target="buyQty_${esc(p.prodId)}" data-delta="1">＋</button>
+              </div>
+            </div>
+            <div class="control-row">
+              <div class="inline-field">
+                <span>価格(1個)</span>
+                <input type="number" id="buyPrice_${esc(p.prodId)}" placeholder="${p.lastPrice || '任意'}" min="0" inputmode="numeric" style="width:104px;">
+                <span>円</span>
+              </div>
+            </div>
+          </div>
+          <div class="actions">
+            ${!p.activeLot
+              ? `<button class="btn btn-success" data-action="restock-buy" data-prod-id="${esc(p.prodId)}" data-open="1">買ってすぐ開封</button>
+                 <button class="btn btn-secondary" style="flex:0.75;" data-action="restock-buy" data-prod-id="${esc(p.prodId)}" data-open="0">未収納へ追加</button>`
+              : `<button class="btn btn-success" data-action="restock-buy" data-prod-id="${esc(p.prodId)}" data-open="0">買った（未収納へ追加）</button>`
+            }
+          </div>
+        </article>
+      `).join('');
+    };
+
+    const renderLocView = () => {
+      const sel = document.getElementById('locSelectFilter');
+      if (!store.data.locations.length) {
+        sel.innerHTML = '<option value="">保管場所がまだありません</option>';
+        document.getElementById('locDetailArea').innerHTML = '<div class="empty-state">「＋ 追加」から棚や箱を登録してください</div>';
+        return;
+      }
+      if (!store.selectedLocId || !store.data.locations.some(l => l.locId === store.selectedLocId)) {
+        store.selectedLocId = store.data.locations[0].locId;
+      }
+      sel.innerHTML = buildLocOptions(store.selectedLocId, false);
+      renderLocDetail();
+    };
+
+    const renderLocDetail = () => {
+      const area = document.getElementById('locDetailArea');
+      const loc = store.data.locations.find(l => l.locId === store.selectedLocId);
+      if (!loc) { area.innerHTML = ''; return; }
+
+      const directItems = [], unplacedItems = [];
+      store.data.products.forEach(p => {
+        p.unopenedLots.forEach(l => {
+          if (l.locId === loc.locId) directItems.push({ prod: p, lot: l });
+          else if (!l.locId) unplacedItems.push({ prod: p, lot: l });
+        });
+      });
+
+      const childBoxes = loc.type === '棚' ? store.data.locations.filter(l => l.type === '箱' && l.parentId === loc.locId) : [];
+      const qrUrl = `${APP_BASE_URL}?loc=${encodeURIComponent(loc.locId)}`;
+      const label = loc.type === '棚' ? 'この棚' : 'この箱';
+
+      const unplacedHtml = unplacedItems.length ? `
+        <div class="card">
+          <div class="card-header" style="margin-bottom:8px;">
+            <div class="section-title" style="margin:0;">未収納を${label}にしまう (${unplacedItems.length}個)</div>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="toggle-unplaced-all">全選択</button>
+          </div>
+          ${unplacedItems.map(({ prod, lot }) => `
+            <label class="list-row" style="cursor:pointer;">
+              <div style="display:flex; align-items:center; gap:10px;">
+                <input type="checkbox" class="unplaced-chk" value="${esc(lot.lotId)}" style="width:20px; height:20px; accent-color:var(--primary);">
+                <div>
+                  <div style="font-weight:700; font-size:15px;">${esc(prod.name)}</div>
+                  <div style="font-size:12px; color:var(--muted);">${lot.capacity}${esc(prod.unit)}（${esc(lot.buyDateStr)}買）</div>
+                </div>
+              </div>
+            </label>
+          `).join('')}
+          <button class="btn btn-success btn-full" data-action="place-batch-here" data-loc-id="${esc(loc.locId)}">選択した在庫を${label}に一括収納</button>
+        </div>
+      ` : '';
+
+      let boxMoveHtml = '';
+      if (loc.type === '箱') {
+        const shelves = store.data.locations.filter(l => l.type === '棚');
+        const opts = '<option value="">棚未設定</option>' + shelves.map(s => `<option value="${esc(s.locId)}" ${s.locId === loc.parentId ? 'selected' : ''}>[棚] ${esc(s.name)}</option>`).join('');
+        boxMoveHtml = `
+          <div style="margin-top:12px; padding-top:12px; border-top:0.5px solid var(--border);">
+            <label style="display:block; font-size:12px; font-weight:700; color:var(--muted); margin-bottom:6px;">この箱を別の棚へ移動</label>
+            <div style="display:flex; gap:8px;">
+              <select id="moveBoxShelfSel" style="flex:1; padding:8px; font-size:14px;">${opts}</select>
+              <button class="btn btn-primary btn-sm" data-action="move-box" data-box-id="${esc(loc.locId)}">移動</button>
+            </div>
+          </div>
+        `;
+      }
+
+      const boxesHtml = childBoxes.length ? `
+        <div class="card">
+          <div class="section-title">この棚にある箱 (${childBoxes.length})</div>
+          ${childBoxes.map(b => {
+            let cnt = 0;
+            store.data.products.forEach(p => p.unopenedLots.forEach(l => { if (l.locId === b.locId) cnt++; }));
+            return `
+              <div class="list-row">
+                <div>
+                  <div style="font-weight:700; font-size:15px;">${esc(b.name)} <span class="badge badge-loc">${esc(b.locId)}</span></div>
+                  <div style="font-size:12px; color:var(--muted);">未開封 ${cnt}個</div>
+                </div>
+                <button class="btn btn-secondary btn-sm" data-action="jump-loc" data-loc-id="${esc(b.locId)}">中身</button>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      ` : '';
+
+      const itemsHtml = directItems.length
+        ? directItems.map(({ prod, lot }) => `
+            <div class="list-row">
+              <div>
+                <div style="font-weight:700; font-size:15px;">${esc(prod.name)}</div>
+                <div style="font-size:12px; color:var(--muted);">${lot.capacity}${esc(prod.unit)}（${esc(lot.buyDateStr)}買${lot.price ? ` / ¥${lot.price}` : ''}）</div>
+              </div>
+              <div style="display:flex; gap:6px;">
+                <button class="btn btn-secondary btn-sm" data-action="open-move-lot" data-prod-id="${esc(prod.prodId)}" data-lot-id="${esc(lot.lotId)}">移動</button>
+                <button class="btn btn-primary btn-sm" data-action="exec-open-lot" data-prod-id="${esc(prod.prodId)}" data-lot-id="${esc(lot.lotId)}">開封</button>
+              </div>
+            </div>
+          `).join('')
+        : '<div style="color:var(--muted); font-size:13px; padding:6px 0;">未開封ストックはありません</div>';
+
+      area.innerHTML = `
+        <div class="card">
+          <div class="badges" style="margin-bottom:6px;">
+            <span class="badge badge-loc">${loc.type}</span>
+            <span class="badge badge-cat">${esc(loc.locId)}</span>
+          </div>
+          <h2 class="card-title">${esc(loc.fullName)}</h2>
+          <div class="actions" style="margin-top:10px;">
+            <button class="btn btn-primary btn-sm" style="flex:1;" data-action="scan-use-from-loc" data-loc-id="${esc(loc.locId)}">${label}からスキャン開封</button>
+            <button class="btn btn-secondary btn-sm" style="flex:0.8;" data-action="copy-url" data-url="${esc(qrUrl)}" data-msg="QR用URLをコピーしました">QR URLコピー</button>
+          </div>
+          ${boxMoveHtml}
+        </div>
+        ${unplacedHtml}
+        ${boxesHtml}
+        <div class="card">
+          <div class="section-title">${loc.type === '棚' ? 'この棚に直置き' : 'この箱の中身'} (${directItems.length}個)</div>
+          ${itemsHtml}
+        </div>
+      `;
+    };
+
+    let html5Qr = null, lastScanText = '', lastScanTime = 0;
+
+    function updateScanModeUI() {
+      document.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === store.scanMode));
+      const guide = document.getElementById('scanGuide');
+      const ctxBox = document.getElementById('scanContextBox');
+      if (store.scanMode === 'buy') {
+        guide.textContent = '商品のバーコードを読むと補充・新規登録が開きます。棚QRを読むと収納画面へ移動します。';
+        ctxBox.classList.add('hidden');
+      } else {
+        guide.textContent = '棚・箱のQRを読んでから商品のバーコードを読むと、その棚の在庫をすぐ開封できます。';
+        const loc = store.data.locations.find(l => l.locId === store.scanUseLocId);
+        ctxBox.classList.toggle('hidden', !loc);
+        if (loc) document.getElementById('scanContextLabel').textContent = `取り出し元：${loc.fullName}`;
+      }
+    }
+
+    async function startCamera() {
+      const btn = document.getElementById('btnToggleCam');
+      if (html5Qr && html5Qr.isScanning) return;
+      if (!html5Qr) html5Qr = new Html5Qrcode('qrReader');
+      try {
+        await html5Qr.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 240, height: 170 } },
+          (text) => onCodeScanned(text),
+          () => {}
+        );
+        btn.textContent = 'カメラ停止';
+      } catch (err) {
+        btn.textContent = 'カメラ起動';
+        showToast('カメラ起動エラー: ' + (err?.name || '権限を確認してください'));
+      }
+    }
+
+    async function stopCamera() {
+      const btn = document.getElementById('btnToggleCam');
+      if (html5Qr && html5Qr.isScanning) { try { await html5Qr.stop(); } catch {} }
+      if (btn) btn.textContent = 'カメラ起動';
+    }
+
+    function onCodeScanned(rawText) {
+      const now = Date.now();
+      const text = String(rawText || '').trim();
+      if (!text || (text === lastScanText && now - lastScanTime < 2000)) return;
+      lastScanText = text; lastScanTime = now;
+      if (navigator.vibrate) navigator.vibrate(60);
+
+      let locId = '';
+      if (text.includes('loc=')) {
+        const m = text.match(/[?&]loc=([^&]+)/);
+        if (m) locId = decodeURIComponent(m[1]);
+      } else if (store.data.locations.some(l => l.locId === text)) {
+        locId = text;
+      }
+
+      if (locId && store.data.locations.some(l => l.locId === locId)) {
+        const loc = store.data.locations.find(l => l.locId === locId);
+        if (store.scanMode === 'use') {
+          store.scanUseLocId = locId; updateScanModeUI();
+          showToast(`取り出し元を「${loc.fullName}」にセットしました`);
+        } else {
+          store.selectedLocId = locId; switchView('loc');
+          showToast(`「${loc.fullName}」を開きました`);
+        }
+        return;
+      }
+
+      let prod = text.startsWith('PROD:')
+        ? store.data.products.find(p => p.prodId === text.slice(5).trim())
+        : store.data.products.find(p => (p.barcodes || []).includes(text));
+
+      if (store.scanMode === 'use') {
+        if (!prod) { showToast('未登録の商品バーコードです'); return; }
+        if (!prod.unopenedLots.length) { showToast(`「${prod.name}」の未開封在庫がありません`); return; }
+
+        let cands = store.scanUseLocId ? prod.unopenedLots.filter(l => l.locId === store.scanUseLocId) : prod.unopenedLots;
+        if (!cands.length) cands = prod.unopenedLots;
+
+        const targetLot = cands[0];
+        const locText = targetLot.locName ? `（${targetLot.locName}）` : '';
+        openSheet(`「${prod.name}」を開封しますか？`, `${targetLot.capacity}${prod.unit} パック ${locText}`, `
+          <button class="btn btn-primary btn-full" data-action="exec-open-lot" data-prod-id="${esc(prod.prodId)}" data-lot-id="${esc(targetLot.lotId)}">このパックを開封する</button>
+        `);
+        return;
+      }
+
+      if (prod) openRestockSheet(prod);
+      else openUnknownBarcodeSheet(text);
+    }
+
+    function openRestockSheet(prod) {
+      const checked = !prod.activeLot ? 'checked' : '';
+      openSheet(`「${prod.name}」を補充`, '購入内容を確認して登録（あとで棚QRから収納できます）', `
+        ${formatLastPrice(prod) ? `<div style="margin-bottom:10px;">${formatLastPrice(prod)}</div>` : ''}
+        <div class="control-box">
+          <div class="control-row">
+            <div class="inline-field">
+              <span>容量</span>
+              <input type="number" id="mCap" value="${prod.lastCapacity}" min="1" step="any" inputmode="decimal">
+              <span>${esc(prod.unit)}</span>
+            </div>
+            <div class="stepper">
+              <button type="button" class="step-btn" data-action="step" data-target="mQty" data-delta="-1">－</button>
+              <span id="mQty" class="step-val">1</span>
+              <button type="button" class="step-btn" data-action="step" data-target="mQty" data-delta="1">＋</button>
+            </div>
+          </div>
+          <div class="control-row">
+            <div class="inline-field">
+              <span>価格(1個)</span>
+              <input type="number" id="mPrice" placeholder="${prod.lastPrice || '任意'}" min="0" inputmode="numeric" style="width:104px;">
+              <span>円</span>
+            </div>
+          </div>
+          <div class="control-row">
+            <div class="inline-field" style="width:100%;">
+              <span>場所</span>
+              <select id="mLoc" style="flex:1;">${buildLocOptions('', true)}</select>
+            </div>
+          </div>
+        </div>
+        <label style="display:flex; align-items:center; gap:8px; font-size:14px; margin:12px 0;">
+          <input type="checkbox" id="mOpenNow" ${checked} style="width:18px; height:18px;">
+          <span>1個目をすぐに「開封中」にする</span>
+        </label>
+        <button class="btn btn-success btn-full" data-action="submit-restock" data-prod-id="${esc(prod.prodId)}">在庫に追加する</button>
+      `);
+    }
+
+    function openUnknownBarcodeSheet(barcode) {
+      const opts = store.data.products.map(p => `<option value="${esc(p.prodId)}">${esc(p.category)} / ${esc(p.name)}</option>`).join('');
+      openSheet('未登録のバーコードです', `コード: ${barcode}`, `
+        <button class="btn btn-primary btn-full" style="margin-top:0; margin-bottom:14px;" data-action="open-new-product" data-barcode="${esc(barcode)}">このバーコードで新規商品登録</button>
+        ${opts ? `
+          <div style="border-top:0.5px solid var(--border); padding-top:12px;">
+            <div class="form-group">
+              <label>または既存の商品に紐づける（詰め替えサイズ違い等）</label>
+              <select id="bindProdSel">${opts}</select>
+            </div>
+            <button class="btn btn-secondary btn-full" data-action="submit-bind-barcode" data-code="${esc(barcode)}">既存商品に紐づけて補充へ</button>
+          </div>
+        ` : ''}
+      `);
+    }
+
+    function openNewProductSheet(barcode = '') {
+      const catOpts = store.data.categories.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+      openSheet('新しい商品を登録', barcode ? `バーコード: ${barcode}` : 'バーコードなしで登録します', `
+        <div class="form-group"><label>カテゴリ</label><select id="npCat">${catOpts}</select></div>
+        <div class="form-group"><label>品名</label><input type="text" id="npName" placeholder="例：洗濯洗剤（詰め替え）"></div>
+        <input type="hidden" id="npBarcode" value="${esc(barcode)}">
+        <div class="grid-2">
+          <div class="form-group">
+            <label>1パック容量</label>
+            <div class="input-with-unit">
+              <input type="number" id="npCap" value="1000" min="1" step="any" inputmode="decimal">
+              <select id="npUnit"><option value="ml">ml</option><option value="g">g</option><option value="ロール">ロール</option><option value="枚">枚</option><option value="個">個</option><option value="本">本</option></select>
+            </div>
+          </div>
+          <div class="form-group"><label>手持ち個数(開封中含)</label><input type="number" id="npCount" value="2" min="0" inputmode="numeric"></div>
+        </div>
+        <div class="grid-2">
+          <div class="form-group"><label>発注点（未開封総容量）</label><input type="number" id="npThreshold" value="1000" min="0" inputmode="decimal"></div>
+          <div class="form-group"><label>1パック目安日数</label><input type="number" id="npDays" value="30" min="1" inputmode="numeric"></div>
+        </div>
+        <div class="grid-2">
+          <div class="form-group"><label>1パック価格（任意）</label><input type="number" id="npPrice" placeholder="円" min="0" inputmode="numeric"></div>
+          <div class="form-group"><label>保管場所（任意）</label><select id="npLoc">${buildLocOptions('', true)}</select></div>
+        </div>
+        <div class="form-group"><label>メモ（銘柄など）</label><input type="text" id="npMemo" placeholder="例：アタックZERO"></div>
+        <button class="btn btn-primary btn-full" data-action="submit-new-product">商品を登録する</button>
+      `);
+    }
+
+    function recalcProductLocal(p) {
+      p.unopenedCount = p.unopenedLots.length;
+      p.unopenedTotalCap = p.unopenedLots.reduce((s, l) => s + Number(l.capacity || 0), 0);
+      p.needBuy = p.unopenedTotalCap <= p.threshold;
+      const stockDays = Math.round(p.unopenedTotalCap / (p.dailyRate || 30));
+      p.totalRemainDays = Math.max(0, p.remainDays) + stockDays;
+    }
+
+    document.addEventListener('click', async (e) => {
+      const target = e.target.closest('[data-action]');
+      if (!target) return;
+      const action = target.dataset.action;
+
+      if (action === 'submit-auth') {
+        const val = document.getElementById('authInput').value.trim();
+        if (!val) { showToast('合言葉を入力してください'); return; }
+        store.token = val;
+        target.disabled = true; target.textContent = '確認中...';
+        try {
+          const data = await callServer('getInitialData');
+          localStorage.setItem('home_stock_token', val);
+          saveCache(data);
+          hideAuthOverlay();
+          renderAll(data);
+        } catch (err) {
+          showToast(err.message);
+        } finally {
+          target.disabled = false; target.textContent = 'ログイン';
+        }
+        return;
+      }
+      if (action === 'logout') {
+        localStorage.removeItem('home_stock_token');
+        localStorage.removeItem(CACHE_KEY);
+        store.token = '';
+        stopCamera();
+        showAuthOverlay();
+        return;
+      }
+      if (action === 'force-sync') {
+        try {
+          const data = await callServer('getInitialData');
+          saveCache(data); renderAll(data);
+          showToast('最新データに更新しました');
+        } catch (err) { showToast(err.message); }
+        return;
+      }
+
+      if (action === 'close-sheet') {
+        if (target.id === 'sheetBackdrop' && e.target !== target) return;
+        closeSheet(); return;
+      }
+      if (action === 'switch-view') { switchView(target.dataset.view); return; }
+      if (action === 'select-cat') {
+        const idx = Number(target.dataset.idx);
+        store.selectedCat = idx === 0 ? 'ALL' : store.data.categories[idx - 1];
+        renderCatChips(); renderStockList(); return;
+      }
+      if (action === 'step') {
+        const el = document.getElementById(target.dataset.target);
+        el.textContent = Math.max(1, (Number(el.textContent) || 1) + Number(target.dataset.delta));
+        return;
+      }
+      if (action === 'set-scan-mode') { store.scanMode = target.dataset.mode; updateScanModeUI(); return; }
+      if (action === 'clear-scan-loc') { store.scanUseLocId = ''; updateScanModeUI(); return; }
+      if (action === 'toggle-camera') { if (html5Qr && html5Qr.isScanning) await stopCamera(); else await startCamera(); return; }
+      if (action === 'scan-use-from-loc') { store.scanMode = 'use'; store.scanUseLocId = target.dataset.locId; switchView('scan'); return; }
+      if (action === 'open-new-product') { openNewProductSheet(target.dataset.barcode || ''); return; }
+
+      if (action === 'open-lot') {
+        const prod = store.data.products.find(p => p.prodId === target.dataset.prodId);
+        if (!prod || !prod.unopenedLots.length) return;
+        const sigs = new Set(prod.unopenedLots.map(l => `${l.capacity}_${l.buyDateStr}_${l.locId}`));
+        if (prod.unopenedLots.length === 1 || sigs.size === 1) {
+          const lotId = prod.unopenedLots[0].lotId;
+          await runOptimistic(
+            (d) => {
+              const p = d.products.find(x => x.prodId === prod.prodId);
+              const idx = p.unopenedLots.findIndex(l => l.lotId === lotId);
+              if (idx >= 0) {
+                const [opened] = p.unopenedLots.splice(idx, 1);
+                opened.status = '開封中';
+                p.activeLot = opened;
+                p.packDays = Math.max(1, Math.round(opened.capacity / (p.dailyRate || 30)));
+                p.remainDays = p.packDays;
+                p.ratio = 0;
+                recalcProductLocal(p);
+              }
+            },
+            () => callServer('openSelectedLot', prod.prodId, lotId, getUserId()),
+            '新品を開封しました'
+          );
+          return;
+        }
+        const html = prod.unopenedLots.map(l => `
+          <button class="lot-option" data-action="exec-open-lot" data-prod-id="${esc(prod.prodId)}" data-lot-id="${esc(l.lotId)}">
+            <div>
+              <div style="font-weight:700; font-size:15px;">${l.capacity} ${esc(prod.unit)} パック</div>
+              <div style="font-size:12px; color:var(--purple); font-weight:600;">${l.locName ? esc(l.locName) : '未収納'}</div>
+            </div>
+            <span style="color:var(--primary); font-weight:700; font-size:13px;">開封</span>
+          </button>
+        `).join('');
+        openSheet(`「${prod.name}」の開封選択`, '実際に取り出したパックを選んでください', html);
+        return;
+      }
+
+      if (action === 'exec-open-lot') {
+        const pid = target.dataset.prodId, lid = target.dataset.lotId;
+        await runOptimistic(
+          (d) => {
+            const p = d.products.find(x => x.prodId === pid);
+            const idx = p?.unopenedLots.findIndex(l => l.lotId === lid);
+            if (p && idx >= 0) {
+              const [opened] = p.unopenedLots.splice(idx, 1);
+              opened.status = '開封中';
+              p.activeLot = opened;
+              p.packDays = Math.max(1, Math.round(opened.capacity / (p.dailyRate || 30)));
+              p.remainDays = p.packDays;
+              p.ratio = 0;
+              recalcProductLocal(p);
+            }
+          },
+          () => callServer('openSelectedLot', pid, lid, getUserId()),
+          '新品を開封しました',
+          true
+        );
+        return;
+      }
+
+      if (action === 'finish-lot') {
+        const pid = target.dataset.prodId;
+        await runOptimistic(
+          (d) => {
+            const p = d.products.find(x => x.prodId === pid);
+            if (p) { p.activeLot = null; p.remainDays = 0; p.ratio = 100; recalcProductLocal(p); }
+          },
+          () => callServer('finishActiveLot', pid, getUserId()),
+          '使い切りを記録しました'
+        );
+        return;
+      }
+
+      if (action === 'open-restock') {
+        const prod = store.data.products.find(p => p.prodId === target.dataset.prodId);
+        if (prod) openRestockSheet(prod);
+        return;
+      }
+      if (action === 'submit-restock' || action === 'restock-buy') {
+        const isBuy = action === 'restock-buy';
+        const pid = target.dataset.prodId;
+        const cap = Number(document.getElementById(isBuy ? 'buyCap_' + pid : 'mCap').value) || 0;
+        const qty = Number(document.getElementById(isBuy ? 'buyQty_' + pid : 'mQty').textContent) || 1;
+        const price = Number(document.getElementById(isBuy ? 'buyPrice_' + pid : 'mPrice').value) || 0;
+        const locId = isBuy ? '' : document.getElementById('mLoc').value;
+        const openNow = isBuy ? target.dataset.open === '1' : document.getElementById('mOpenNow').checked;
+
+        await runOptimistic(
+          (d) => {
+            const p = d.products.find(x => x.prodId === pid);
+            const loc = d.locations.find(l => l.locId === locId);
+            if (!p) return;
+            for (let k = 0; k < qty; k++) {
+              const fakeLot = {
+                lotId: 'tmp_' + Date.now() + '_' + k,
+                capacity: cap,
+                status: (k === 0 && openNow) ? '開封中' : '未開封',
+                buyDateStr: '今日',
+                price: price > 0 ? price : null,
+                locId: locId,
+                locName: loc ? loc.fullName : ''
+              };
+              if (k === 0 && openNow) {
+                p.activeLot = fakeLot;
+                p.packDays = Math.max(1, Math.round(cap / (p.dailyRate || 30)));
+                p.remainDays = p.packDays;
+                p.ratio = 0;
+              } else {
+                p.unopenedLots.push(fakeLot);
+              }
+            }
+            if (price > 0) { p.lastPrice = price; p.lastPriceCap = cap; }
+            recalcProductLocal(p);
+          },
+          () => callServer('addStockLots', pid, cap, qty, openNow, getUserId(), price, locId),
+          openNow ? '補充して開封しました' : '在庫に追加しました',
+          !isBuy
+        );
+        return;
+      }
+
+      if (action === 'open-move-lot') {
+        const prod = store.data.products.find(p => p.prodId === target.dataset.prodId);
+        const lot = prod?.unopenedLots.find(l => l.lotId === target.dataset.lotId);
+        if (!prod || !lot) return;
+        openSheet('保管場所を変更', `${prod.name}（${lot.capacity}${prod.unit}）`, `
+          <div class="form-group"><label>新しい保管場所</label><select id="moveLotLocSel">${buildLocOptions(lot.locId, true)}</select></div>
+          <button class="btn btn-primary btn-full" data-action="submit-move-lot" data-lot-id="${esc(lot.lotId)}">場所を更新する</button>
+        `);
+        return;
+      }
+      if (action === 'submit-move-lot') {
+        const lid = target.dataset.lotId;
+        const newLocId = document.getElementById('moveLotLocSel').value;
+        await runOptimistic(
+          (d) => {
+            const loc = d.locations.find(l => l.locId === newLocId);
+            d.products.forEach(p => p.unopenedLots.forEach(l => {
+              if (l.lotId === lid) { l.locId = newLocId; l.locName = loc ? loc.fullName : ''; }
+            }));
+          },
+          () => callServer('moveLotLocation', lid, newLocId, getUserId()),
+          '保管場所を更新しました',
+          true
+        );
+        return;
+      }
+      if (action === 'toggle-unplaced-all') {
+        const chks = Array.from(document.querySelectorAll('.unplaced-chk'));
+        const all = chks.length > 0 && chks.every(c => c.checked);
+        chks.forEach(c => { c.checked = !all; });
+        target.textContent = all ? '全選択' : '全解除';
+        return;
+      }
+      if (action === 'place-batch-here') {
+        const ids = Array.from(document.querySelectorAll('.unplaced-chk:checked')).map(c => c.value);
+        if (!ids.length) { showToast('収納する在庫にチェックを入れてください'); return; }
+        const newLocId = target.dataset.locId;
+        const idSet = new Set(ids);
+        await runOptimistic(
+          (d) => {
+            const loc = d.locations.find(l => l.locId === newLocId);
+            d.products.forEach(p => p.unopenedLots.forEach(l => {
+              if (idSet.has(l.lotId)) { l.locId = newLocId; l.locName = loc ? loc.fullName : ''; }
+            }));
+          },
+          () => callServer('moveLotsLocationBatch', ids, newLocId, getUserId()),
+          `${ids.length}個を収納しました`
+        );
+        return;
+      }
+      if (action === 'jump-loc') {
+        store.selectedLocId = target.dataset.locId;
+        document.getElementById('locSelectFilter').value = store.selectedLocId;
+        renderLocDetail(); return;
+      }
+      if (action === 'move-box') {
+        const boxId = target.dataset.boxId;
+        const shelfId = document.getElementById('moveBoxShelfSel').value;
+        await runOptimistic(
+          (d) => {
+            const box = d.locations.find(l => l.locId === boxId);
+            const shelf = d.locations.find(l => l.locId === shelfId);
+            if (box) {
+              box.parentId = shelfId;
+              box.fullName = shelf ? `${shelf.name} > ${box.name}` : box.name;
+              d.products.forEach(p => p.unopenedLots.forEach(l => {
+                if (l.locId === boxId) l.locName = box.fullName;
+              }));
+            }
+          },
+          () => callServer('moveBoxToShelf', boxId, shelfId, getUserId()),
+          '箱を移動しました'
+        );
+        return;
+      }
+
+      if (action === 'submit-new-product') {
+        await runBlocking(target, '登録中...', () => callServer('addProductWithLots', {
+          category: document.getElementById('npCat').value,
+          name: document.getElementById('npName').value,
+          barcode: document.getElementById('npBarcode').value,
+          unit: document.getElementById('npUnit').value,
+          capacity: document.getElementById('npCap').value,
+          initialCount: document.getElementById('npCount').value,
+          threshold: document.getElementById('npThreshold').value,
+          baseDays: document.getElementById('npDays').value,
+          price: document.getElementById('npPrice').value,
+          locId: document.getElementById('npLoc').value,
+          memo: document.getElementById('npMemo').value,
+          userId: getUserId()
+        }), '商品を登録しました', true);
+        return;
+      }
+      if (action === 'submit-bind-barcode') {
+        const prodId = document.getElementById('bindProdSel').value;
+        const ok = await runBlocking(target, '紐づけ中...', () => callServer('bindBarcodeToProduct', prodId, target.dataset.code), 'バーコードを紐づけました', true);
+        if (ok) {
+          const prod = store.data.products.find(p => p.prodId === prodId);
+          if (prod) openRestockSheet(prod);
+        }
+        return;
+      }
+      if (action === 'open-add-loc') {
+        const shelves = store.data.locations.filter(l => l.type === '棚');
+        const opts = '<option value="">棚を選択（あとで設定も可）</option>' + shelves.map(s => `<option value="${esc(s.locId)}">[棚] ${esc(s.name)}</option>`).join('');
+        openSheet('新しい棚・箱を登録', 'IDが空欄なら自動採番されます', `
+          <div class="form-group"><label>種別</label><select id="newLocType"><option value="棚">棚</option><option value="箱">箱</option></select></div>
+          <div class="form-group"><label>名称</label><input type="text" id="newLocName" placeholder="例：洗面所・上段 / 白BOX"></div>
+          <div id="newLocParentWrap" class="form-group hidden"><label>置く棚</label><select id="newLocParent">${opts}</select></div>
+          <div class="form-group"><label>場所ID（任意）</label><input type="text" id="newLocId" placeholder="例：SH-01, BX-01"></div>
+          <button class="btn btn-success btn-full" data-action="submit-loc">登録する</button>
+        `);
+        document.getElementById('newLocType').addEventListener('change', ev => document.getElementById('newLocParentWrap').classList.toggle('hidden', ev.target.value !== '箱'));
+        return;
+      }
+      if (action === 'submit-loc') {
+        await runBlocking(target, '登録中...', () => callServer('addLocation', {
+          type: document.getElementById('newLocType').value,
+          name: document.getElementById('newLocName').value,
+          parentId: document.getElementById('newLocParent').value,
+          locId: document.getElementById('newLocId').value
+        }), '保管場所を登録しました', true);
+        return;
+      }
+      if (action === 'open-add-user') {
+        openSheet('ユーザーを追加', 'IDが空欄なら自動採番されます', `
+          <div class="form-group"><label>表示名</label><input type="text" id="newUserName" placeholder="例：パートナー"></div>
+          <div class="form-group"><label>ユーザーID（任意）</label><input type="text" id="newUserId" placeholder="例：U-02"></div>
+          <button class="btn btn-success btn-full" data-action="submit-user">追加する</button>
+        `);
+        return;
+      }
+      if (action === 'submit-user') {
+        await runBlocking(target, '登録中...', () => callServer('addUser', {
+          name: document.getElementById('newUserName').value,
+          userId: document.getElementById('newUserId').value
+        }), 'ユーザーを追加しました', true);
+        return;
+      }
+      if (action === 'submit-category') {
+        const name = document.getElementById('addCatName').value;
+        const ok = await runBlocking(target, '追加中...', () => callServer('addCategory', name), `カテゴリ「${name}」を追加しました`);
+        if (ok) document.getElementById('addCatName').value = '';
+        return;
+      }
+      if (action === 'copy-url') {
+        try { await navigator.clipboard.writeText(target.dataset.url); showToast(target.dataset.msg || 'コピーしました'); }
+        catch { showToast('長押ししてコピーしてください'); }
+        return;
+      }
+      if (action === 'export-loc-csv') {
+        const rows = [['場所ID', '種別', '名称', 'フルパス', 'QR用URL']];
+        store.data.locations.forEach(l => rows.push([l.locId, l.type, l.name, l.fullName, `${APP_BASE_URL}?loc=${encodeURIComponent(l.locId)}`]));
+        downloadCsv('locations_qr.csv', rows); showToast('場所QR用CSVを出力しました'); return;
+      }
+      if (action === 'export-prod-csv') {
+        const rows = [['商品ID', 'カテゴリ', '品名', 'QR用データ']];
+        store.data.products.forEach(p => rows.push([p.prodId, p.category, p.name, `PROD:${p.prodId}`]));
+        downloadCsv('products_qr.csv', rows); showToast('商品QR用CSVを出力しました'); return;
+      }
+    });
+
+    async function runBlocking(btn, loadingText, fn, successMsg, closeModal = false) {
+      const orig = btn.textContent;
+      btn.disabled = true; btn.textContent = loadingText;
+      try {
+        const data = await fn();
+        if (closeModal) closeSheet();
+        saveCache(data);
+        renderAll(data);
+        showToast(successMsg);
+        return true;
+      } catch (err) {
+        showToast('エラー: ' + (err?.message || '通信に失敗しました'));
+        btn.disabled = false; btn.textContent = orig;
+        return false;
+      }
+    }
+
+    document.getElementById('userSelect').addEventListener('change', e => {
+      store.selectedUserId = e.target.value;
+      localStorage.setItem('chore_user_id', e.target.value);
+    });
+    document.getElementById('stockSearch').addEventListener('input', e => {
+      store.searchQuery = e.target.value.trim();
+      renderStockList();
+    });
+    document.getElementById('locSelectFilter').addEventListener('change', e => {
+      store.selectedLocId = e.target.value;
+      renderLocDetail();
+    });
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      if (!store.token) { showAuthOverlay(); return; }
+
+      const cached = loadCache();
+      if (cached) renderAll(cached);
+
+      try {
+        const fresh = await callServer('getInitialData');
+        saveCache(fresh);
+        renderAll(fresh);
+      } catch (err) {
+        if (!cached) showToast('オフラインまたは通信エラー: ' + (err?.message || ''));
+      }
+    });
+  </script>
+</body>
+</html>
