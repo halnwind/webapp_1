@@ -1595,7 +1595,8 @@
       }
 
       if (prod) {
-        openRestockSheet(prod);
+        const capForBarcode = (prod.barcodeCaps && prod.barcodeCaps[text]) ? prod.barcodeCaps[text] : null;
+        openRestockSheet(prod, 1, false, capForBarcode);
       } else {
         openSheet('商品情報を検索中...', `バーコード: ${text}`, '<div class="skeleton" style="height:80px;"></div>');
         let info = { found: false };
@@ -1607,14 +1608,15 @@
     // ==========================================
     // 各種モーダル（シート）
     // ==========================================
-    function openRestockSheet(prod, defaultQty = 1, fromBuyList = false) {
+    function openRestockSheet(prod, defaultQty = 1, fromBuyList = false, overrideCap = null) {
+      const initialCap = (overrideCap && Number(overrideCap) > 0) ? Number(overrideCap) : prod.lastCapacity;
       openSheet(`「${prod.name}」を補充`, '未収納のまま登録するか、手動選択・QRスキャンで保管先を指定できます', `
         ${formatLastPrice(prod) ? `<div style="margin-bottom:10px;">${formatLastPrice(prod)}</div>` : ''}
         <div class="control-box">
           <div class="control-row">
             <div class="inline-field">
               <span>容量</span>
-              <input type="number" id="mCap" value="${prod.lastCapacity}" min="1" step="any" inputmode="decimal">
+              <input type="number" id="mCap" value="${initialCap}" min="1" step="any" inputmode="decimal">
               <span>${esc(prod.unit)}</span>
             </div>
             <div class="stepper">
@@ -1695,66 +1697,96 @@
       const units = ['個', 'ml', 'g', 'ロール', '枚', '本'];
       const unitOpts = units.map(u => `<option value="${u}" ${u === defaultUnit ? 'selected' : ''}>${u}</option>`).join('');
 
-      const bindOpts = store.data.products.map(p => `<option value="${esc(p.prodId)}">${esc(p.name)}</option>`).join('');
+      const hasExisting = store.data.products.length > 0;
+      const buildBindOpts = (filterText = '') => {
+        const q = filterText.trim().toLowerCase();
+        const matched = store.data.products.filter(p => !q || (p.name + ' ' + p.memo + ' ' + p.category).toLowerCase().includes(q));
+        if (!matched.length) return '<option value="">該当する商品がありません</option>';
+        return matched.map(p => `<option value="${esc(p.prodId)}">${esc(p.name)}（${esc(p.unit)}）</option>`).join('');
+      };
+
       const extBadge = extInfo.found
         ? `<div style="margin-bottom:10px;"><span class="badge badge-ext">${esc(extInfo.source)} から自動取得しました</span></div>`
         : '';
 
-      openSheet('新しい商品を登録', barcode ? `バーコード: ${barcode}` : '手入力で登録します', `
+      const modeSwitchHtml = (barcode && hasExisting) ? `
+        <div class="segmented" style="margin-bottom:14px;">
+          <button type="button" class="seg-btn active" id="btnModeNew">新規商品として登録</button>
+          <button type="button" class="seg-btn" id="btnModeBind">既存商品の容量違いに紐づけ</button>
+        </div>
+      ` : '';
+
+      const bindPanelHtml = (barcode && hasExisting) ? `
+        <div id="npBindPanel" class="hidden">
+          <div class="card-meta" style="margin-bottom:12px;">
+            同じ商品の大容量・詰め替え用などを紐づけると、<strong>1日あたりの消費ペース計算が統一</strong>されます（例：500gで10日持つなら1000gは自動で20日計算）。
+          </div>
+          <div class="form-group">
+            <label>紐づけ先の既存商品を検索</label>
+            <input type="text" id="bindProdFilter" placeholder="商品名で絞り込み">
+          </div>
+          <div class="form-group">
+            <label>紐づけ先の商品を選択</label>
+            <select id="bindProdSel">${buildBindOpts()}</select>
+          </div>
+          <div class="form-group">
+            <label>このバーコードの容量（次回スキャン時に自動入力されます）</label>
+            <input type="number" id="bindCapInput" value="${extInfo.capacity || ''}" placeholder="例：1000" min="1" step="any" inputmode="decimal">
+          </div>
+          <button class="btn btn-primary btn-full" data-action="submit-bind-barcode" data-code="${esc(barcode)}">この商品に紐づけて補充へ進む</button>
+        </div>
+      ` : '';
+
+      openSheet('商品を登録・紐づけ', barcode ? `バーコード: ${barcode}` : '手入力で登録します', `
         ${extBadge}
-        <div class="form-group">
-          <label>品名（必須）</label>
-          <input type="text" id="npName" value="${esc(extInfo.name || '')}" placeholder="例：洗濯洗剤（詰め替え）">
-        </div>
-        <div class="form-group">
-          <label>カテゴリ（任意・食品を選ぶと1個ごとの賞味期限欄が出ます）</label>
-          <select id="npCatSel">${catOpts}</select>
-          <input type="text" id="npCatNew" class="hidden" placeholder="新しいカテゴリ名を入力" style="margin-top:8px;">
-        </div>
-        <input type="hidden" id="npBarcode" value="${esc(barcode)}">
-        <div class="grid-2">
+        ${modeSwitchHtml}
+        ${bindPanelHtml}
+        <div id="npNewPanel">
           <div class="form-group">
-            <label>1パック容量</label>
-            <div class="input-with-unit">
-              <input type="number" id="npCap" value="${extInfo.capacity || 1}" min="1" step="any" inputmode="decimal">
-              <select id="npUnit">${unitOpts}</select>
-            </div>
+            <label>品名（必須）</label>
+            <input type="text" id="npName" value="${esc(extInfo.name || '')}" placeholder="例：洗濯洗剤（詰め替え）">
           </div>
           <div class="form-group">
-            <label>購入・手持ち個数</label>
-            <input type="number" id="npCount" value="1" min="0" inputmode="numeric">
+            <label>カテゴリ（任意・食品を選ぶと1個ごとの賞味期限欄が出ます）</label>
+            <select id="npCatSel">${catOpts}</select>
+            <input type="text" id="npCatNew" class="hidden" placeholder="新しいカテゴリ名を入力" style="margin-top:8px;">
           </div>
-        </div>
-        <div id="npExpiryWrap" class="form-group hidden">
-          <label>賞味期限（1個ごとに個別設定可・任意）</label>
-          <div id="npExpiryList" class="expiry-per-item"></div>
-        </div>
-        <div class="form-group">
-          <label>1パック価格（任意）</label>
-          <input type="number" id="npPrice" placeholder="円" min="0" inputmode="numeric">
-        </div>
-        <div class="form-group">
-          <label>保管場所（未収納 / 手動選択 / QRスキャン）</label>
-          ${buildLocPickerHtml('npLoc', '', true)}
-        </div>
-        <div class="form-group">
-          <label>メモ（銘柄など）</label>
-          <input type="text" id="npMemo" value="${esc(extInfo.memo || '')}" placeholder="例：アタックZERO">
-        </div>
-        <label style="display:flex; align-items:center; gap:8px; font-size:14px; margin:12px 0;">
-          <input type="checkbox" id="npOpenNow" style="width:18px; height:18px;">
-          <span>1個目をすぐに「開封中」にする</span>
-        </label>
-        <button class="btn btn-primary btn-full" data-action="submit-new-product">商品を登録する</button>
-        ${barcode && bindOpts ? `
-          <details style="margin-top:14px; padding-top:12px; border-top:0.5px solid var(--border);">
-            <summary style="font-size:13px; font-weight:700; color:var(--muted); cursor:pointer;">既存商品のサイズ違い等として紐づける</summary>
-            <div class="form-group" style="margin-top:10px;">
-              <select id="bindProdSel">${bindOpts}</select>
+          <input type="hidden" id="npBarcode" value="${esc(barcode)}">
+          <div class="grid-2">
+            <div class="form-group">
+              <label>1パック容量</label>
+              <div class="input-with-unit">
+                <input type="number" id="npCap" value="${extInfo.capacity || 1}" min="1" step="any" inputmode="decimal">
+                <select id="npUnit">${unitOpts}</select>
+              </div>
             </div>
-            <button class="btn btn-secondary btn-full" style="margin-top:0;" data-action="submit-bind-barcode" data-code="${esc(barcode)}">この商品に紐づけて補充へ</button>
-          </details>
-        ` : ''}
+            <div class="form-group">
+              <label>購入・手持ち個数</label>
+              <input type="number" id="npCount" value="1" min="0" inputmode="numeric">
+            </div>
+          </div>
+          <div id="npExpiryWrap" class="form-group hidden">
+            <label>賞味期限（1個ごとに個別設定可・任意）</label>
+            <div id="npExpiryList" class="expiry-per-item"></div>
+          </div>
+          <div class="form-group">
+            <label>1パック価格（任意）</label>
+            <input type="number" id="npPrice" placeholder="円" min="0" inputmode="numeric">
+          </div>
+          <div class="form-group">
+            <label>保管場所（未収納 / 手動選択 / QRスキャン）</label>
+            ${buildLocPickerHtml('npLoc', '', true)}
+          </div>
+          <div class="form-group">
+            <label>メモ（銘柄など）</label>
+            <input type="text" id="npMemo" value="${esc(extInfo.memo || '')}" placeholder="例：アタックZERO">
+          </div>
+          <label style="display:flex; align-items:center; gap:8px; font-size:14px; margin:12px 0;">
+            <input type="checkbox" id="npOpenNow" style="width:18px; height:18px;">
+            <span>1個目をすぐに「開封中」にする</span>
+          </label>
+          <button class="btn btn-primary btn-full" data-action="submit-new-product">商品を登録する</button>
+        </div>
       `);
 
       const syncNpExpiry = () => {
@@ -1771,6 +1803,24 @@
         syncNpExpiry();
       });
       document.getElementById('npCount').addEventListener('input', syncNpExpiry);
+
+      if (barcode && hasExisting) {
+        const btnNew = document.getElementById('btnModeNew');
+        const btnBind = document.getElementById('btnModeBind');
+        const pNew = document.getElementById('npNewPanel');
+        const pBind = document.getElementById('npBindPanel');
+        btnNew.addEventListener('click', () => {
+          btnNew.classList.add('active'); btnBind.classList.remove('active');
+          pNew.classList.remove('hidden'); pBind.classList.add('hidden');
+        });
+        btnBind.addEventListener('click', () => {
+          btnBind.classList.add('active'); btnNew.classList.remove('active');
+          pBind.classList.remove('hidden'); pNew.classList.add('hidden');
+        });
+        document.getElementById('bindProdFilter').addEventListener('input', (ev) => {
+          document.getElementById('bindProdSel').innerHTML = buildBindOpts(ev.target.value);
+        });
+      }
     }
 
     function openEditProductSheet(prod) {
@@ -1782,7 +1832,22 @@
       const units = Array.from(new Set(['個', 'ml', 'g', 'ロール', '枚', '本', prod.unit]));
       const unitOpts = units.map(u => `<option value="${esc(u)}" ${u === prod.unit ? 'selected' : ''}>${esc(u)}</option>`).join('');
 
-      openSheet('商品の編集・削除', `商品ID: ${prod.prodId}`, `
+      const otherProds = store.data.products.filter(p => p.prodId !== prod.prodId);
+      const mergeOpts = otherProds.map(p => `<option value="${esc(p.prodId)}">${esc(p.name)}（${esc(p.unit)}）</option>`).join('');
+      const mergeSection = otherProds.length ? `
+        <div style="margin-top:16px; padding-top:14px; border-top:0.5px solid var(--border);">
+          <div class="section-title" style="font-size:14px; margin-bottom:6px;">同じ商品の容量違いとして別商品に統合</div>
+          <div class="card-meta" style="margin-bottom:8px;">
+            この商品の在庫・バーコード・消費ペースを、下の統合先商品へまとめて1つにします。
+          </div>
+          <div class="form-group">
+            <select id="mergeTargetSel">${mergeOpts}</select>
+          </div>
+          <button class="btn btn-secondary btn-full" style="margin-top:0;" data-action="submit-merge-product" data-src-id="${esc(prod.prodId)}" data-src-name="${esc(prod.name)}">選択した商品へ統合する</button>
+        </div>
+      ` : '';
+
+      openSheet('商品の編集・統合・削除', `商品ID: ${prod.prodId}（紐づけバーコード ${prod.barcodes.length}件）`, `
         <div class="form-group">
           <label>品名</label>
           <input type="text" id="epName" value="${esc(prod.name)}">
@@ -1805,6 +1870,7 @@
           <input type="text" id="epMemo" value="${esc(prod.memo)}">
         </div>
         <button class="btn btn-primary btn-full" data-action="submit-edit-product" data-prod-id="${esc(prod.prodId)}">変更を保存する</button>
+        ${mergeSection}
         <div style="margin-top:16px; padding-top:14px; border-top:0.5px solid var(--border);">
           <button class="btn btn-danger-soft btn-full" style="margin-top:0;" data-action="delete-product" data-prod-id="${esc(prod.prodId)}" data-name="${esc(prod.name)}">この商品を削除する</button>
         </div>
@@ -2294,11 +2360,25 @@
 
       if (action === 'submit-bind-barcode') {
         const prodId = document.getElementById('bindProdSel').value;
-        const ok = await runBlocking(target, '紐づけ中...', () => callServer('bindBarcodeToProduct', prodId, target.dataset.code), 'バーコードを紐づけました', true);
+        if (!prodId) { showToast('紐づけ先の商品を選択してください'); return; }
+        const capVal = Number(document.getElementById('bindCapInput')?.value) || null;
+        const ok = await runBlocking(target, '紐づけ中...', () => callServer('bindBarcodeToProduct', prodId, target.dataset.code, capVal), 'バーコードを紐づけました', true);
         if (ok) {
           const prod = store.data.products.find(p => p.prodId === prodId);
-          if (prod) openRestockSheet(prod);
+          if (prod) openRestockSheet(prod, 1, false, capVal);
         }
+        return;
+      }
+
+      if (action === 'submit-merge-product') {
+        const srcId = target.dataset.srcId;
+        const srcName = target.dataset.srcName;
+        const dstSel = document.getElementById('mergeTargetSel');
+        const dstId = dstSel ? dstSel.value : '';
+        const dstName = dstSel ? dstSel.options[dstSel.selectedIndex].text : '';
+        if (!dstId) { showToast('統合先の商品を選択してください'); return; }
+        if (!confirm(`「${srcName}」を「${dstName}」に統合しますか？\n在庫・バーコード・消費ペースが1つに統一されます。`)) return;
+        await runBlocking(target, '統合中...', () => callServer('mergeProducts', srcId, dstId, getUserId()), '商品を統合しました', true);
         return;
       }
 
