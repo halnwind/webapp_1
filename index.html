@@ -143,6 +143,22 @@
       font-size: 16px; color: var(--text); outline: none;
     }
     input:focus, select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+    .input-invalid { border-color: var(--danger) !important; box-shadow: 0 0 0 3px var(--danger-soft) !important; }
+    .bind-cand-list {
+      max-height: 190px; overflow-y: auto;
+      background: #fff; border: 1px solid var(--border); border-radius: var(--radius-md);
+    }
+    .bind-cand-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 10px 12px; border-bottom: 0.5px solid var(--border);
+      cursor: pointer; transition: background 0.12s;
+    }
+    .bind-cand-item:last-child { border-bottom: none; }
+    .bind-cand-item:active { background: var(--bg); }
+    .bind-cand-item.selected { background: var(--primary-soft); }
+    .bind-cand-check {
+      font-size: 13px; font-weight: 800; color: var(--primary); flex-shrink: 0;
+    }
 
     .unplaced-banner {
       background: var(--warning-soft); border: 1px solid rgba(255, 149, 0, 0.3);
@@ -696,7 +712,7 @@
       if (fromConfig && !fromConfig.includes('ここに自分のID')) return fromConfig;
       return String(localStorage.getItem('home_stock_api_url') || '').trim();
     };
-    const CACHE_KEY = 'home_stock_cache_v5_3';
+    const CACHE_KEY = 'home_stock_cache_v5_4';
 
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
@@ -910,6 +926,22 @@
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
     };
+
+    function requireField(el, msg, isNumberPositive = false) {
+      if (!el) { showToast(msg); return false; }
+      const raw = String(el.value || '').trim();
+      const invalid = isNumberPositive ? !(Number(raw) > 0) : !raw;
+      if (invalid) {
+        el.classList.add('input-invalid');
+        el.focus();
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        showToast(msg);
+        setTimeout(() => el.classList.remove('input-invalid'), 2200);
+        return false;
+      }
+      el.classList.remove('input-invalid');
+      return true;
+    }
 
     const openSheet = (title, sub, bodyHtml) => {
       // シートを開いている間はスキャンタブのカメラを完全停止してリセットバグを防止
@@ -2458,7 +2490,211 @@
       bindTaxHint('mPrice', 'mTaxType', 'mTaxHint', () => prod.itemType);
     }
 
-    // 新規商品登録シート（前回種別引き継ぎ・タブ間入力引き継ぎ・kg対応・既存保管場所表示）
+    // 新規商品登録＆既存商品への紐づけシート（イベント委譲・リアルタイム候補リスト・入力引き継ぎ対応）
+    function syncNewProductBindUI() {
+      const pBind = document.getElementById('npBindPanel');
+      if (!pBind) return;
+      const pid = document.getElementById('bindProdId')?.value || '';
+      const p = store.data.products.find(x => x.prodId === pid) || null;
+
+      pBind.classList.remove('type-bg-消耗品', 'type-bg-食品', 'type-bg-備品');
+      if (p) pBind.classList.add(`type-bg-${p.itemType}`);
+
+      const selectedLabel = document.getElementById('bindSelectedLabel');
+      if (selectedLabel) {
+        selectedLabel.textContent = p
+          ? `選択中：[${p.itemType}] ${p.name}`
+          : '下の候補から紐づけ先をタップして選択してください';
+      }
+
+      const locHintArea = document.getElementById('bindExistingLocsArea');
+      if (locHintArea) locHintArea.innerHTML = buildExistingLocationsHintHtml(p, 'bindLoc');
+
+      const isSupply = p ? p.isSupply : false;
+      const isFood = p ? p.isFood : false;
+      const noExp = p ? p.noExpiry : false;
+
+      document.getElementById('bindDetailNameWrap')?.classList.toggle('hidden', isSupply);
+      document.getElementById('bindCapWrap')?.classList.toggle('hidden', isSupply);
+      if (p && !isSupply && document.getElementById('bindCapLabel')) {
+        document.getElementById('bindCapLabel').textContent = `容量（${p.unit}・必須）`;
+      }
+      document.getElementById('bindPriceWrap')?.classList.toggle('hidden', isSupply);
+      document.getElementById('bindOpenNowWrap')?.classList.toggle('hidden', isSupply);
+      const openLabel = document.getElementById('bindOpenNowLabel');
+      if (openLabel) {
+        openLabel.textContent = isFood
+          ? '1個目をすぐに「開封中」にする'
+          : '1個目をすぐに「開封中」にする（計測除外）';
+      }
+      const openChk = document.getElementById('bindOpenNow');
+      document.getElementById('bindAddBuyWrap')?.classList.toggle('hidden', !(!isSupply && openChk && openChk.checked));
+
+      const showExp = isFood && !noExp;
+      document.getElementById('bindExpiryWrap')?.classList.toggle('hidden', !showExp);
+      if (showExp) {
+        renderPerItemExpiryInputs('bindExpiryList', document.getElementById('bindCountInput')?.value || 1);
+      }
+      document.getElementById('bindPriceInput')?.dispatchEvent(new Event('input'));
+    }
+
+    function refreshBindCandidateList() {
+      const listEl = document.getElementById('bindCandList');
+      const cntEl = document.getElementById('bindMatchCount');
+      const hiddenInput = document.getElementById('bindProdId');
+      if (!listEl || !hiddenInput) return;
+
+      const typeVal = document.getElementById('bindTypeFilter')?.value || 'ALL';
+      const catVal = document.getElementById('bindCatFilter')?.value || 'ALL';
+      const q = (document.getElementById('bindProdFilter')?.value || '').trim().toLowerCase();
+
+      const matched = store.data.products.filter(p => {
+        if (typeVal !== 'ALL' && p.itemType !== typeVal) return false;
+        if (catVal !== 'ALL' && p.category !== catVal) return false;
+        if (!q) return true;
+        const allLots = [...(p.activeLot ? [p.activeLot] : []), ...p.unopenedLots];
+        const detailNames = allLots.map(l => l.detailName).join(' ');
+        const bcDetails = (p.barcodeInfos || []).map(b => `${b.code} ${b.detailName}`).join(' ');
+        return (`${p.name} ${p.itemType} ${p.category} ${p.memo} ${detailNames} ${bcDetails}`).toLowerCase().includes(q);
+      });
+
+      if (cntEl) cntEl.textContent = `${matched.length}件`;
+
+      // 現在の選択が絞り込み結果に含まれていなければ、1件目（または空）に合わせる
+      let currentId = hiddenInput.value;
+      if (!matched.some(p => p.prodId === currentId)) {
+        currentId = matched.length === 1 ? matched[0].prodId : '';
+        hiddenInput.value = currentId;
+      }
+
+      if (!matched.length) {
+        listEl.innerHTML = '<div style="padding:14px; text-align:center; font-size:12px; color:var(--muted);">該当する登録済み商品がありません</div>';
+        syncNewProductBindUI();
+        return;
+      }
+
+      listEl.innerHTML = matched.map(p => {
+        const isSel = p.prodId === currentId;
+        const catTag = (p.category && p.category !== '未分類' && p.category !== p.itemType) ? ` / ${p.category}` : '';
+        return `
+          <div class="bind-cand-item ${isSel ? 'selected' : ''}" data-action="select-bind-prod" data-prod-id="${esc(p.prodId)}">
+            <div style="min-width:0; flex:1;">
+              <div style="font-size:14px; font-weight:700; word-break:break-word;">${esc(p.name)}</div>
+              <div style="font-size:11px; color:var(--muted);">[${esc(p.itemType)}${esc(catTag)}]${p.isSupply ? '' : ` 単位:${esc(p.unit)}`}</div>
+            </div>
+            <span class="bind-cand-check">${isSel ? '✓ 選択中' : '選択'}</span>
+          </div>
+        `;
+      }).join('');
+
+      syncNewProductBindUI();
+    }
+
+    function switchNewProductMode(mode) {
+      const btnNew = document.getElementById('btnModeNew');
+      const btnBind = document.getElementById('btnModeBind');
+      const pNew = document.getElementById('npNewPanel');
+      const pBind = document.getElementById('npBindPanel');
+      if (!btnNew || !btnBind || !pNew || !pBind) return;
+
+      if (mode === 'bind') {
+        if (!pNew.classList.contains('hidden')) {
+          // New -> Bind へ入力内容を引き継ぐ
+          const isSupplyNew = document.getElementById('npItemType')?.value === '備品';
+          const bc = document.getElementById('npBarcode')?.value;
+          if (bc !== undefined && document.getElementById('bindBarcodeInput')) {
+            document.getElementById('bindBarcodeInput').value = bc;
+          }
+          const dName = document.getElementById('npDetailName')?.value;
+          if (dName !== undefined && document.getElementById('bindDetailNameInput')) {
+            document.getElementById('bindDetailNameInput').value = dName;
+          }
+          const cap = document.getElementById('npCap')?.value;
+          if (cap && document.getElementById('bindCapInput')) {
+            document.getElementById('bindCapInput').value = cap;
+          }
+          const cnt = isSupplyNew ? document.getElementById('npSupplyCount')?.value : document.getElementById('npCount')?.value;
+          if (cnt !== undefined && document.getElementById('bindCountInput')) {
+            document.getElementById('bindCountInput').value = cnt;
+          }
+          const price = document.getElementById('npPrice')?.value;
+          if (price !== undefined && document.getElementById('bindPriceInput')) {
+            document.getElementById('bindPriceInput').value = price;
+          }
+          const tax = document.getElementById('npTaxType')?.value;
+          if (tax && document.getElementById('bindTaxType')) {
+            document.getElementById('bindTaxType').value = tax;
+          }
+          const loc = document.getElementById('npLoc')?.value || '';
+          setCascadingLocValue('bindLoc', loc);
+          const openNow = document.getElementById('npOpenNow')?.checked;
+          if (openNow !== undefined && document.getElementById('bindOpenNow')) {
+            document.getElementById('bindOpenNow').checked = openNow;
+          }
+          const addBuy = document.getElementById('npAddBuy')?.checked;
+          if (addBuy !== undefined && document.getElementById('bindAddBuy')) {
+            document.getElementById('bindAddBuy').checked = addBuy;
+          }
+          const exps = readPerItemExpiryInputs('npExpiryList');
+          refreshBindCandidateList();
+          if (exps.length && document.getElementById('bindExpiryList')) {
+            renderPerItemExpiryInputs('bindExpiryList', document.getElementById('bindCountInput')?.value || 1, exps);
+          }
+        }
+        btnBind.classList.add('active');
+        btnNew.classList.remove('active');
+        pBind.classList.remove('hidden');
+        pNew.classList.add('hidden');
+      } else {
+        if (!pBind.classList.contains('hidden')) {
+          // Bind -> New へ入力内容を引き継ぐ
+          const bc = document.getElementById('bindBarcodeInput')?.value;
+          if (bc !== undefined && document.getElementById('npBarcode')) {
+            document.getElementById('npBarcode').value = bc;
+          }
+          const dName = document.getElementById('bindDetailNameInput')?.value;
+          if (dName !== undefined && document.getElementById('npDetailName')) {
+            document.getElementById('npDetailName').value = dName;
+          }
+          const cap = document.getElementById('bindCapInput')?.value;
+          if (cap && document.getElementById('npCap')) {
+            document.getElementById('npCap').value = cap;
+          }
+          const cnt = document.getElementById('bindCountInput')?.value;
+          if (cnt !== undefined) {
+            if (document.getElementById('npCount')) document.getElementById('npCount').value = cnt;
+            if (document.getElementById('npSupplyCount')) document.getElementById('npSupplyCount').value = cnt;
+          }
+          const price = document.getElementById('bindPriceInput')?.value;
+          if (price !== undefined && document.getElementById('npPrice')) {
+            document.getElementById('npPrice').value = price;
+          }
+          const tax = document.getElementById('bindTaxType')?.value;
+          if (tax && document.getElementById('npTaxType')) {
+            document.getElementById('npTaxType').value = tax;
+          }
+          const loc = document.getElementById('bindLoc')?.value || '';
+          setCascadingLocValue('npLoc', loc);
+          const openNow = document.getElementById('bindOpenNow')?.checked;
+          if (openNow !== undefined && document.getElementById('npOpenNow')) {
+            document.getElementById('npOpenNow').checked = openNow;
+          }
+          const addBuy = document.getElementById('bindAddBuy')?.checked;
+          if (addBuy !== undefined && document.getElementById('npAddBuy')) {
+            document.getElementById('npAddBuy').checked = addBuy;
+          }
+          const exps = readPerItemExpiryInputs('bindExpiryList');
+          if (exps.length && document.getElementById('npExpiryList')) {
+            renderPerItemExpiryInputs('npExpiryList', document.getElementById('npCount')?.value || 1, exps);
+          }
+        }
+        btnNew.classList.add('active');
+        btnBind.classList.remove('active');
+        pNew.classList.remove('hidden');
+        pBind.classList.add('hidden');
+      }
+    }
+
     function openNewProductSheet(barcode = '', extInfo = {}, opts = {}) {
       const defaultLocId = opts.defaultLocId || '';
       const presetBindProdId = opts.presetBindProdId || '';
@@ -2480,38 +2716,25 @@
         + '<option value="未分類">未分類</option>'
         + allCats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
 
-      const buildBindOpts = () => {
-        const typeVal = document.getElementById('bindTypeFilter')?.value || 'ALL';
-        const catVal = document.getElementById('bindCatFilter')?.value || 'ALL';
-        const q = (document.getElementById('bindProdFilter')?.value || '').trim().toLowerCase();
-        const matched = store.data.products.filter(p => {
-          if (typeVal !== 'ALL' && p.itemType !== typeVal) return false;
-          if (catVal !== 'ALL' && p.category !== catVal) return false;
-          if (!q) return true;
-          return (`${p.name} ${p.itemType} ${p.category} ${p.memo}`).toLowerCase().includes(q);
-        });
-        if (!matched.length) return '<option value="">該当する商品がありません</option>';
-        return matched.map(p => {
-          const catTag = (p.category && p.category !== '未分類' && p.category !== p.itemType) ? `/${p.category}` : '';
-          return `<option value="${esc(p.prodId)}" ${p.prodId === presetBindProdId ? 'selected' : ''}>[${esc(p.itemType)}${esc(catTag)}] ${esc(p.name)}${p.isSupply ? '' : `（${esc(p.unit)}）`}</option>`;
-        }).join('');
-      };
-
       const extBadge = extInfo.found
         ? `<div style="margin-bottom:10px;"><span class="badge badge-ext">${esc(extInfo.source)} から詳細名称を取得しました</span></div>`
         : '';
 
-      const modeSwitchHtml = (barcode && hasExisting) ? `
+      const modeSwitchHtml = hasExisting ? `
         <div class="segmented" style="margin-bottom:12px;">
-          <button type="button" class="seg-btn ${presetBindProdId ? '' : 'active'}" id="btnModeNew">新規登録</button>
-          <button type="button" class="seg-btn ${presetBindProdId ? 'active' : ''}" id="btnModeBind">既存の登録名称に紐づけ</button>
+          <button type="button" class="seg-btn ${presetBindProdId ? '' : 'active'}" id="btnModeNew" data-action="switch-np-mode" data-mode="new">新規登録</button>
+          <button type="button" class="seg-btn ${presetBindProdId ? 'active' : ''}" id="btnModeBind" data-action="switch-np-mode" data-mode="bind">既存の登録名称に紐づけ</button>
         </div>
       ` : '';
 
-      const bindPanelHtml = (barcode && hasExisting) ? `
+      const bindPanelHtml = hasExisting ? `
         <div id="npBindPanel" class="sheet-type-box ${presetBindProdId ? '' : 'hidden'}">
           <div class="card-meta" style="margin-bottom:10px;">
-            既存の<strong>登録名称ID</strong>にバーコードを紐づけ、そのまま在庫個数まで1回で登録します。
+            既存の<strong>登録名称</strong>にバーコードを紐づけ、そのまま在庫個数まで1回で登録します。
+          </div>
+          <div class="form-group">
+            <label>バーコード（必須）</label>
+            <input type="text" id="bindBarcodeInput" value="${esc(barcode)}" placeholder="バーコード番号を入力">
           </div>
           <div class="grid-2" style="margin-bottom:8px;">
             <div class="form-group" style="margin-bottom:0;">
@@ -2529,12 +2752,17 @@
             </div>
           </div>
           <div class="form-group">
-            <label>キーワード検索</label>
-            <input type="text" id="bindProdFilter" placeholder="登録名称・メモで絞り込み">
+            <label>キーワード検索（登録名称・詳細名称・メモ）</label>
+            <input type="text" id="bindProdFilter" placeholder="例：洗剤 / パスタ / アタック">
           </div>
           <div class="form-group">
-            <label>紐づけ先の登録名称</label>
-            <select id="bindProdSel"></select>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+              <label style="margin:0;">紐づけ先の登録名称（タップして選択・必須）</label>
+              <span id="bindMatchCount" style="font-size:11px; font-weight:700; color:var(--primary);"></span>
+            </div>
+            <input type="hidden" id="bindProdId" value="${esc(presetBindProdId)}">
+            <div id="bindCandList" class="bind-cand-list"></div>
+            <div id="bindSelectedLabel" style="font-size:12px; font-weight:700; color:var(--primary); margin-top:6px;"></div>
             <div id="bindExistingLocsArea"></div>
           </div>
           <div id="bindDetailNameWrap" class="form-group">
@@ -2543,7 +2771,7 @@
           </div>
           <div class="grid-2">
             <div id="bindCapWrap" class="form-group">
-              <label id="bindCapLabel">容量（次回自動入力）</label>
+              <label id="bindCapLabel">容量（必須）</label>
               <input type="number" id="bindCapInput" value="${extInfo.capacity || ''}" placeholder="例：500" min="1" step="any" inputmode="decimal">
             </div>
             <div class="form-group">
@@ -2578,7 +2806,7 @@
             <input type="checkbox" id="bindAddBuy" style="width:18px; height:18px;">
             <span>開封分を買い物リストにも追加する</span>
           </label>
-          <button class="btn btn-primary btn-full" data-action="submit-bind-barcode" data-code="${esc(barcode)}" data-from-buy="${fromBuyList ? '1' : '0'}">紐づけて登録する</button>
+          <button type="button" class="btn btn-primary btn-full" data-action="submit-bind-barcode" data-from-buy="${fromBuyList ? '1' : '0'}">紐づけて登録する</button>
         </div>
       ` : '';
 
@@ -2614,7 +2842,7 @@
             </div>
             <div class="grid-2">
               <div id="npCapWrap" class="form-group">
-                <label>1パック容量</label>
+                <label>1パック容量（必須）</label>
                 <div class="input-with-unit">
                   <input type="number" id="npCap" value="${extInfo.capacity || 1}" min="1" step="any" inputmode="decimal">
                   <select id="npUnit">${unitOpts}</select>
@@ -2673,7 +2901,7 @@
             <span>開封分を買い物リストにも追加する</span>
           </label>
 
-          <button class="btn btn-primary btn-full" data-action="submit-new-product">登録する</button>
+          <button type="button" class="btn btn-primary btn-full" data-action="submit-new-product">登録する</button>
         </div>
       `);
 
@@ -2712,10 +2940,8 @@
         if (!noExp) renderPerItemExpiryInputs('npExpiryList', document.getElementById('npCount').value);
       };
 
-      // 前回の種別を反映
       applyTypeUI(initialItemType);
 
-      // 登録名称入力時に類似・同名商品の現在保管場所をヒント表示
       document.getElementById('npName').addEventListener('input', (ev) => {
         const v = ev.target.value.trim().toLowerCase();
         const area = document.getElementById('npSimilarLocsArea');
@@ -2742,132 +2968,29 @@
       });
       bindTaxHint('npPrice', 'npTaxType', 'npTaxHint', () => document.getElementById('npItemType').value);
 
-      if (barcode && hasExisting) {
-        const btnNew = document.getElementById('btnModeNew');
-        const btnBind = document.getElementById('btnModeBind');
-        const pNew = document.getElementById('npNewPanel');
-        const pBind = document.getElementById('npBindPanel');
-
+      if (hasExisting) {
         setCascadingLocValue('bindLoc', defaultLocId);
+        refreshBindCandidateList();
 
-        const getSelectedBindProd = () => {
-          const pid = document.getElementById('bindProdSel')?.value;
-          return store.data.products.find(p => p.prodId === pid) || null;
-        };
-
-        const syncBindUI = () => {
-          const p = getSelectedBindProd();
-          pBind.classList.remove('type-bg-消耗品', 'type-bg-食品', 'type-bg-備品');
-          if (p) pBind.classList.add(`type-bg-${p.itemType}`);
-
-          const locHintArea = document.getElementById('bindExistingLocsArea');
-          if (locHintArea) locHintArea.innerHTML = buildExistingLocationsHintHtml(p, 'bindLoc');
-
-          const isSupply = p ? p.isSupply : false;
-          const isFood = p ? p.isFood : false;
-          const noExp = p ? p.noExpiry : false;
-          document.getElementById('bindDetailNameWrap').classList.toggle('hidden', isSupply);
-          document.getElementById('bindCapWrap').classList.toggle('hidden', isSupply);
-          if (p && !isSupply) {
-            document.getElementById('bindCapLabel').textContent = `容量（${p.unit}・次回自動入力）`;
-          }
-          document.getElementById('bindPriceWrap').classList.toggle('hidden', isSupply);
-          document.getElementById('bindOpenNowWrap').classList.toggle('hidden', isSupply);
-          document.getElementById('bindOpenNowLabel').textContent = isFood
-            ? '1個目をすぐに「開封中」にする'
-            : '1個目をすぐに「開封中」にする（計測除外）';
-          document.getElementById('bindAddBuyWrap').classList.toggle('hidden', !(!isSupply && document.getElementById('bindOpenNow').checked));
-          const showExp = isFood && !noExp;
-          document.getElementById('bindExpiryWrap').classList.toggle('hidden', !showExp);
-          if (showExp) renderPerItemExpiryInputs('bindExpiryList', document.getElementById('bindCountInput').value);
-          document.getElementById('bindPriceInput')?.dispatchEvent(new Event('input'));
-        };
-
-        const refreshBindOptions = () => {
-          document.getElementById('bindProdSel').innerHTML = buildBindOpts();
-          syncBindUI();
-        };
-
-        refreshBindOptions();
-
-        // タブ切替時に入力内容を引き継ぐ（New -> Bind / Bind -> New）
-        const transferNewToBind = () => {
-          const isSupplyNew = document.getElementById('npItemType').value === '備品';
-          const dName = document.getElementById('npDetailName')?.value;
-          if (dName !== undefined) document.getElementById('bindDetailNameInput').value = dName;
-          const cap = document.getElementById('npCap')?.value;
-          if (cap) document.getElementById('bindCapInput').value = cap;
-          const cnt = isSupplyNew ? document.getElementById('npSupplyCount')?.value : document.getElementById('npCount')?.value;
-          if (cnt !== undefined) document.getElementById('bindCountInput').value = cnt;
-          const price = document.getElementById('npPrice')?.value;
-          if (price !== undefined) document.getElementById('bindPriceInput').value = price;
-          const tax = document.getElementById('npTaxType')?.value;
-          if (tax) document.getElementById('bindTaxType').value = tax;
-          const loc = document.getElementById('npLoc')?.value || '';
-          setCascadingLocValue('bindLoc', loc);
-          const openNow = document.getElementById('npOpenNow')?.checked;
-          if (openNow !== undefined) document.getElementById('bindOpenNow').checked = openNow;
-          const addBuy = document.getElementById('npAddBuy')?.checked;
-          if (addBuy !== undefined) document.getElementById('bindAddBuy').checked = addBuy;
-          const exps = readPerItemExpiryInputs('npExpiryList');
-          syncBindUI();
-          if (exps.length && document.getElementById('bindExpiryList')) {
-            renderPerItemExpiryInputs('bindExpiryList', document.getElementById('bindCountInput').value, exps);
-          }
-        };
-
-        const transferBindToNew = () => {
-          const dName = document.getElementById('bindDetailNameInput')?.value;
-          if (dName !== undefined) document.getElementById('npDetailName').value = dName;
-          const cap = document.getElementById('bindCapInput')?.value;
-          if (cap) document.getElementById('npCap').value = cap;
-          const cnt = document.getElementById('bindCountInput')?.value;
-          if (cnt !== undefined) {
-            document.getElementById('npCount').value = cnt;
-            document.getElementById('npSupplyCount').value = cnt;
-          }
-          const price = document.getElementById('bindPriceInput')?.value;
-          if (price !== undefined) document.getElementById('npPrice').value = price;
-          const tax = document.getElementById('bindTaxType')?.value;
-          if (tax) document.getElementById('npTaxType').value = tax;
-          const loc = document.getElementById('bindLoc')?.value || '';
-          setCascadingLocValue('npLoc', loc);
-          const openNow = document.getElementById('bindOpenNow')?.checked;
-          if (openNow !== undefined) document.getElementById('npOpenNow').checked = openNow;
-          const addBuy = document.getElementById('bindAddBuy')?.checked;
-          if (addBuy !== undefined) document.getElementById('npAddBuy').checked = addBuy;
-          const exps = readPerItemExpiryInputs('bindExpiryList');
-          applyTypeUI(document.getElementById('npItemType').value);
-          if (exps.length && document.getElementById('npExpiryList')) {
-            renderPerItemExpiryInputs('npExpiryList', document.getElementById('npCount').value, exps);
-          }
-        };
-
-        btnNew.addEventListener('click', () => {
-          if (!pBind.classList.contains('hidden')) transferBindToNew();
-          btnNew.classList.add('active'); btnBind.classList.remove('active');
-          pNew.classList.remove('hidden'); pBind.classList.add('hidden');
-        });
-        btnBind.addEventListener('click', () => {
-          if (!pNew.classList.contains('hidden')) transferNewToBind();
-          btnBind.classList.add('active'); btnNew.classList.remove('active');
-          pBind.classList.remove('hidden'); pNew.classList.add('hidden');
-        });
-        document.getElementById('bindTypeFilter').addEventListener('change', refreshBindOptions);
-        document.getElementById('bindCatFilter').addEventListener('change', refreshBindOptions);
-        document.getElementById('bindProdFilter').addEventListener('input', refreshBindOptions);
-        document.getElementById('bindProdSel').addEventListener('change', syncBindUI);
-        document.getElementById('bindCountInput').addEventListener('input', () => {
-          const p = getSelectedBindProd();
+        document.getElementById('bindTypeFilter')?.addEventListener('change', refreshBindCandidateList);
+        document.getElementById('bindCatFilter')?.addEventListener('change', refreshBindCandidateList);
+        document.getElementById('bindProdFilter')?.addEventListener('input', refreshBindCandidateList);
+        document.getElementById('bindCountInput')?.addEventListener('input', () => {
+          const pid = document.getElementById('bindProdId')?.value;
+          const p = store.data.products.find(x => x.prodId === pid);
           if (p && p.isFood && !p.noExpiry) {
             renderPerItemExpiryInputs('bindExpiryList', document.getElementById('bindCountInput').value);
           }
         });
-        document.getElementById('bindOpenNow').addEventListener('change', (ev) => {
-          const p = getSelectedBindProd();
-          document.getElementById('bindAddBuyWrap').classList.toggle('hidden', !(p && !p.isSupply && ev.target.checked));
+        document.getElementById('bindOpenNow')?.addEventListener('change', (ev) => {
+          const pid = document.getElementById('bindProdId')?.value;
+          const p = store.data.products.find(x => x.prodId === pid);
+          document.getElementById('bindAddBuyWrap')?.classList.toggle('hidden', !(p && !p.isSupply && ev.target.checked));
         });
-        bindTaxHint('bindPriceInput', 'bindTaxType', 'bindTaxHint', () => (getSelectedBindProd()?.itemType || '消耗品'));
+        bindTaxHint('bindPriceInput', 'bindTaxType', 'bindTaxHint', () => {
+          const pid = document.getElementById('bindProdId')?.value;
+          return store.data.products.find(x => x.prodId === pid)?.itemType || '消耗品';
+        });
       }
     }
 
@@ -3252,6 +3375,16 @@
       if (action === 'scan-use-from-loc') { store.scanMode = 'use'; store.scanUseLocId = target.dataset.locId; switchView('scan'); return; }
       if (action === 'scan-buy-into-loc') { store.scanMode = 'buy'; store.scanBuyLocId = target.dataset.locId; switchView('scan'); return; }
       if (action === 'scan-for-buy-product') { store.scanMode = 'buy'; store.scanTargetProdId = target.dataset.prodId; switchView('scan'); return; }
+      if (action === 'switch-np-mode') {
+        switchNewProductMode(target.dataset.mode);
+        return;
+      }
+      if (action === 'select-bind-prod') {
+        const hidden = document.getElementById('bindProdId');
+        if (hidden) hidden.value = target.dataset.prodId || '';
+        refreshBindCandidateList();
+        return;
+      }
       if (action === 'open-new-product') {
         const targetBuyProd = store.scanTargetProdId ? store.data.products.find(p => p.prodId === store.scanTargetProdId) : null;
         openNewProductSheet(target.dataset.barcode || '', {}, {
@@ -3270,9 +3403,11 @@
         return;
       }
       if (action === 'submit-edit-product') {
+        if (!requireField(document.getElementById('epName'), '登録名称を入力してください')) return;
         const itemType = document.getElementById('epType').value;
         const catSel = document.getElementById('epCatSel').value;
         const category = catSel === '__NEW__' ? document.getElementById('epCatNew').value.trim() : catSel;
+        if (catSel === '__NEW__' && !requireField(document.getElementById('epCatNew'), '新しいカテゴリ名を入力してください')) return;
         await runBlocking(target, '保存中...', () => callServer('updateProduct', {
           prodId: target.dataset.prodId,
           name: document.getElementById('epName').value,
@@ -3371,6 +3506,7 @@
         const pid = target.dataset.prodId;
         const prod = store.data.products.find(p => p.prodId === pid);
         if (!prod) return;
+        if (!prod.isSupply && !requireField(document.getElementById('mCap'), '容量を1以上で入力してください', true)) return;
         const fromBuy = target.dataset.fromBuy === '1';
         const qty = Number(document.getElementById('mQty').textContent) || 1;
         const locId = document.getElementById('mLoc').value;
@@ -3405,6 +3541,7 @@
       }
       if (action === 'submit-lot-detail') {
         const prod = store.data.products.find(p => p.prodId === target.dataset.prodId);
+        if (prod && !prod.isSupply && !requireField(document.getElementById('elCap'), '容量を1以上で入力してください', true)) return;
         const payload = {
           lotId: target.dataset.lotId,
           locId: document.getElementById('elLoc').value,
@@ -3491,6 +3628,7 @@
         return;
       }
       if (action === 'submit-rename-loc') {
+        if (!requireField(document.getElementById('renameLocInput'), '新しい名称を入力してください')) return;
         await runBlocking(target, '更新中...', () => callServer('renameLocation', target.dataset.locId, document.getElementById('renameLocInput').value, getUserId()), '名称を変更しました', true);
         return;
       }
@@ -3541,6 +3679,7 @@
         return;
       }
       if (action === 'submit-loc') {
+        if (!requireField(document.getElementById('newLocName'), '場所の名称を入力してください')) return;
         const type = document.getElementById('newLocType').value;
         await runBlocking(target, '登録中...', () => callServer('addLocation', {
           type: type,
@@ -3551,13 +3690,19 @@
         return;
       }
 
-      // 新規登録＆バーコード紐づけ
+      // 新規登録＆バーコード紐づけ（通信前に即時バリデーション）
       if (action === 'submit-new-product') {
         const itemType = document.getElementById('npItemType').value;
         const isSupply = itemType === '備品';
         const isFood = itemType === '食品';
+        if (!requireField(document.getElementById('npName'), '登録名称を入力してください')) return;
+
         const catSel = document.getElementById('npCatSel').value;
+        if (catSel === '__NEW__' && !requireField(document.getElementById('npCatNew'), '新しいカテゴリ名を入力してください')) return;
         const category = catSel === '__NEW__' ? document.getElementById('npCatNew').value.trim() : catSel;
+
+        if (!isSupply && !requireField(document.getElementById('npCap'), '1パック容量を1以上で入力してください', true)) return;
+
         const noExpiry = isFood && document.getElementById('npNoExpiry').checked;
         const expiryDates = (isFood && !noExpiry) ? readPerItemExpiryInputs('npExpiryList') : [];
         const openNow = !isSupply && document.getElementById('npOpenNow').checked;
@@ -3567,9 +3712,9 @@
         await runBlocking(target, '登録中...', () => callServer('addProductWithLots', {
           itemType: itemType,
           category: category,
-          name: document.getElementById('npName').value,
-          detailName: isSupply ? '' : document.getElementById('npDetailName').value,
-          barcode: document.getElementById('npBarcode').value,
+          name: document.getElementById('npName').value.trim(),
+          detailName: isSupply ? '' : document.getElementById('npDetailName').value.trim(),
+          barcode: document.getElementById('npBarcode').value.trim(),
           unit: isSupply ? '個' : document.getElementById('npUnit').value,
           capacity: isSupply ? 1 : document.getElementById('npCap').value,
           initialCount: isSupply ? document.getElementById('npSupplyCount').value : document.getElementById('npCount').value,
@@ -3581,25 +3726,40 @@
           locId: document.getElementById('npLoc').value,
           noExpiry: noExpiry,
           expiryDates: expiryDates,
-          memo: document.getElementById('npMemo').value,
+          memo: document.getElementById('npMemo').value.trim(),
           userId: getUserId()
         }), `${itemType}を登録しました`, true);
         return;
       }
 
       if (action === 'submit-bind-barcode') {
-        const prodId = document.getElementById('bindProdSel').value;
-        if (!prodId) { showToast('紐づけ先の登録名称を選択してください'); return; }
+        const barcodeVal = (document.getElementById('bindBarcodeInput')?.value || '').trim();
+        if (!barcodeVal) {
+          requireField(document.getElementById('bindBarcodeInput'), 'バーコードを入力してください');
+          return;
+        }
+        const prodId = document.getElementById('bindProdId')?.value || '';
+        if (!prodId) {
+          showToast('紐づけ先の登録名称をタップして選択してください');
+          document.getElementById('bindCandList')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return;
+        }
         const prod = store.data.products.find(p => p.prodId === prodId);
-        const isSupply = prod ? prod.isSupply : false;
-        const isFood = prod ? prod.isFood : false;
+        if (!prod) {
+          showToast('紐づけ先の登録名称が見つかりません');
+          return;
+        }
+        const isSupply = prod.isSupply;
+        const isFood = prod.isFood;
+        if (!isSupply && !requireField(document.getElementById('bindCapInput'), '容量を1以上で入力してください', true)) return;
+
         const count = Math.max(0, Math.floor(Number(document.getElementById('bindCountInput')?.value) || 0));
         const openNow = !isSupply && Boolean(document.getElementById('bindOpenNow')?.checked);
         const payload = {
           prodId: prodId,
-          barcode: target.dataset.code,
+          barcode: barcodeVal,
           detailName: isSupply ? '' : (document.getElementById('bindDetailNameInput')?.value.trim() || ''),
-          capacity: isSupply ? 1 : (Number(document.getElementById('bindCapInput')?.value) || 1),
+          capacity: isSupply ? 1 : Number(document.getElementById('bindCapInput').value),
           count: count,
           price: isSupply ? 0 : (Number(document.getElementById('bindPriceInput')?.value) || 0),
           taxType: isSupply ? '税込' : (document.getElementById('bindTaxType')?.value || '税込'),
@@ -3611,16 +3771,14 @@
           fromBuyList: target.dataset.fromBuy === '1',
           userId: getUserId()
         };
-        if (prod) {
-          store.lastItemType = prod.itemType;
-          localStorage.setItem('home_stock_last_type', prod.itemType);
-        }
-        const msg = count > 0 ? `紐づけて ${count}個を登録しました` : 'バーコードを紐づけました';
+        store.lastItemType = prod.itemType;
+        localStorage.setItem('home_stock_last_type', prod.itemType);
+        const msg = count > 0 ? `「${prod.name}」に紐づけて ${count}個登録しました` : `「${prod.name}」にバーコードを紐づけました`;
         await runBlocking(target, '保存中...', () => callServer('bindBarcodeAndAddLots', payload), msg, true);
         return;
       }
 
-      // ユーザー・カテゴリ・CSV
+            // ユーザー・カテゴリ・CSV
       if (action === 'open-add-user') {
         openSheet('ユーザーを追加', 'IDが空欄なら自動採番されます', `
           <div class="form-group"><label>表示名</label><input type="text" id="newUserName" placeholder="例：パートナー"></div>
@@ -3630,6 +3788,7 @@
         return;
       }
       if (action === 'submit-user') {
+        if (!requireField(document.getElementById('newUserName'), '表示名を入力してください')) return;
         await runBlocking(target, '登録中...', () => callServer('addUser', {
           name: document.getElementById('newUserName').value,
           userId: document.getElementById('newUserId').value
@@ -3637,6 +3796,7 @@
         return;
       }
       if (action === 'submit-category') {
+        if (!requireField(document.getElementById('addCatName'), 'カテゴリ名を入力してください')) return;
         const name = document.getElementById('addCatName').value;
         const ok = await runBlocking(target, '追加中...', () => callServer('addCategory', name), `カテゴリ「${name}」を追加しました`);
         if (ok) document.getElementById('addCatName').value = '';
