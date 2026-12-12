@@ -668,27 +668,27 @@
   </main>
 
   <nav class="bottom-nav">
-    <button class="nav-item active" data-action="switch-view" data-view="stock">
+    <button class="nav-item active" data-action="switch-view" data-view="stock" data-from-nav="1">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
       <span>在庫</span>
     </button>
-    <button class="nav-item" data-action="switch-view" data-view="buy">
+    <button class="nav-item" data-action="switch-view" data-view="buy" data-from-nav="1">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></svg>
       <span>買い物</span>
       <span id="buyCountBadge" class="nav-badge hidden">0</span>
     </button>
-    <button class="nav-item" data-action="switch-view" data-view="scan">
+    <button class="nav-item" data-action="switch-view" data-view="scan" data-from-nav="1">
       <div class="nav-scan-fab">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg>
       </div>
       <span>スキャン</span>
     </button>
-    <button class="nav-item" data-action="switch-view" data-view="expiry">
+    <button class="nav-item" data-action="switch-view" data-view="expiry" data-from-nav="1">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
       <span>期限</span>
       <span id="expiryCountBadge" class="nav-badge hidden">0</span>
     </button>
-    <button class="nav-item" data-action="switch-view" data-view="loc">
+    <button class="nav-item" data-action="switch-view" data-view="loc" data-from-nav="1">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
       <span>場所</span>
     </button>
@@ -712,7 +712,7 @@
       if (fromConfig && !fromConfig.includes('ここに自分のID')) return fromConfig;
       return String(localStorage.getItem('home_stock_api_url') || '').trim();
     };
-    const CACHE_KEY = 'home_stock_cache_v5_4';
+    const CACHE_KEY = 'home_stock_cache_v5_5';
 
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
@@ -1176,14 +1176,14 @@
       const prevAuto = prevEls.map(el => el.dataset.autoSynced !== '0');
       const firstVal = prevVals[0] || '';
       if (n === 0) { wrap.innerHTML = ''; return; }
-      let html = '';
+      let html = '<div style="font-size:11px; color:var(--muted); margin-bottom:2px;">初期値は未設定です（記入例：2026/12/31）</div>';
       for (let i = 0; i < n; i++) {
         const val = (i < prevVals.length && prevVals[i]) ? prevVals[i] : firstVal;
         const isAuto = i === 0 ? '1' : ((i < prevAuto.length ? prevAuto[i] : true) ? '1' : '0');
         html += `
           <div class="expiry-item-row">
             <span>${n === 1 ? '賞味期限' : `${i + 1}個目`}</span>
-            <input type="date" class="per-item-expiry" data-idx="${i}" data-auto-synced="${isAuto}" value="${esc(val)}">
+            <input type="date" class="per-item-expiry" data-idx="${i}" data-auto-synced="${isAuto}" value="${esc(val)}" placeholder="2026-12-31">
           </div>
         `;
       }
@@ -1223,11 +1223,15 @@
       document.body.removeChild(a); URL.revokeObjectURL(url);
     }
 
-    const switchView = (view, pushNav = true) => {
+    const switchView = (view, pushNav = true, fromBottomNav = false) => {
       if (store.view === 'scan' && view !== 'scan') stopCamera();
       store.view = view;
       if (view !== 'stock') store.selectedProdId = '';
-      if (pushNav && store.navHistory[store.navHistory.length - 1] !== view) {
+      if (fromBottomNav) {
+        // 下部メニュー直接遷移時はそれまでの履歴をリセットし、戻るジェスチャーの戻り先を必ず 'scan' にする
+        store.navHistory = (view === 'scan') ? ['scan'] : ['scan', view];
+        if (!store.firstLoad && view !== 'scan') pushAppHistory();
+      } else if (pushNav && store.navHistory[store.navHistory.length - 1] !== view) {
         store.navHistory.push(view);
         if (store.navHistory.length > 20) store.navHistory.shift();
         if (!store.firstLoad) pushAppHistory();
@@ -1331,7 +1335,10 @@
       l2.classList.add('hidden');
 
       let unplacedCount = 0;
-      store.data.products.forEach(p => p.unopenedLots.forEach(l => { if (!l.locId) unplacedCount++; }));
+      store.data.products.forEach(p => {
+        if (p.activeLot && !p.activeLot.locId) unplacedCount++;
+        p.unopenedLots.forEach(l => { if (!l.locId) unplacedCount++; });
+      });
       const banner = document.getElementById('unplacedBanner');
       banner.classList.toggle('hidden', unplacedCount === 0);
       if (unplacedCount > 0) {
@@ -1866,8 +1873,11 @@
       if (!area) return;
       const unplacedItems = [];
       store.data.products.forEach(p => {
+        if (p.activeLot && !p.activeLot.locId) {
+          unplacedItems.push({ prod: p, lot: p.activeLot, isOpened: true });
+        }
         p.unopenedLots.forEach(l => {
-          if (!l.locId) unplacedItems.push({ prod: p, lot: l });
+          if (!l.locId) unplacedItems.push({ prod: p, lot: l, isOpened: false });
         });
       });
 
@@ -1887,12 +1897,15 @@
             <div class="section-title" style="margin:0;">未収納の在庫 (${unplacedItems.length}個)</div>
             <button type="button" class="btn btn-secondary btn-sm" data-action="toggle-unplaced-all">全解除</button>
           </div>
-          ${unplacedItems.map(({ prod, lot }) => `
+          ${unplacedItems.map(({ prod, lot, isOpened }) => `
             <label class="list-row" style="cursor:pointer;">
               <div style="display:flex; align-items:center; gap:10px; min-width:0; flex:1;">
                 <input type="checkbox" class="unplaced-chk" value="${esc(lot.lotId)}" checked style="width:20px; height:20px; accent-color:var(--primary); flex-shrink:0;">
                 <div class="list-row-info">
-                  <div class="list-row-name">${esc(prod.name)}${lot.detailName && lot.detailName !== prod.name ? ` <span style="font-size:12px; color:var(--muted);">(${esc(lot.detailName)})</span>` : ''}</div>
+                  <div class="list-row-name">
+                    ${isOpened ? '<span class="badge badge-food" style="margin-right:4px;">開封中</span>' : ''}
+                    ${esc(prod.name)}${lot.detailName && lot.detailName !== prod.name ? ` <span style="font-size:12px; color:var(--muted);">(${esc(lot.detailName)})</span>` : ''}
+                  </div>
                   <div class="list-row-sub">${prod.isSupply ? '備品' : `${lot.capacity}${esc(prod.unit)}`}（${esc(lot.buyDateStr)}）</div>
                 </div>
               </div>
@@ -2098,9 +2111,12 @@
 
       const directItems = [], unplacedItems = [];
       store.data.products.forEach(p => {
+        if (p.activeLot && !p.activeLot.locId) {
+          unplacedItems.push({ prod: p, lot: p.activeLot, isOpened: true });
+        }
         p.unopenedLots.forEach(l => {
           if (l.locId === loc.locId) directItems.push({ prod: p, lot: l });
-          else if (!l.locId) unplacedItems.push({ prod: p, lot: l });
+          else if (!l.locId) unplacedItems.push({ prod: p, lot: l, isOpened: false });
         });
       });
 
@@ -2116,12 +2132,12 @@
             <div class="section-title" style="margin:0;">未収納を${label}にしまう (${unplacedItems.length}個)</div>
             <button type="button" class="btn btn-secondary btn-sm" data-action="toggle-unplaced-all">全選択</button>
           </div>
-          ${unplacedItems.map(({ prod, lot }) => `
+          ${unplacedItems.map(({ prod, lot, isOpened }) => `
             <label class="list-row" style="cursor:pointer;">
               <div style="display:flex; align-items:center; gap:10px; min-width:0; flex:1;">
                 <input type="checkbox" class="unplaced-chk" value="${esc(lot.lotId)}" style="width:20px; height:20px; accent-color:var(--primary); flex-shrink:0;">
                 <div class="list-row-info">
-                  <div class="list-row-name">${esc(prod.name)}</div>
+                  <div class="list-row-name">${isOpened ? '<span class="badge badge-food" style="margin-right:4px;">開封中</span>' : ''}${esc(prod.name)}</div>
                   <div class="list-row-sub">${prod.isSupply ? '備品' : `${lot.capacity}${esc(prod.unit)}`}（${esc(lot.buyDateStr)}）</div>
                 </div>
               </div>
@@ -2323,6 +2339,89 @@
       if (btn) btn.textContent = 'カメラ起動';
     }
 
+    // 保管場所QRスキャン時に、その場所へ収納されている物一覧をシート表示する
+    function openLocationItemsSheet(locId) {
+      const loc = store.data.locations.find(l => l.locId === locId);
+      if (!loc) return;
+
+      // 配下の場所IDを収集（部屋→棚→箱）
+      const targetIds = new Set([loc.locId]);
+      let added = true;
+      while (added) {
+        added = false;
+        store.data.locations.forEach(l => {
+          if (l.parentId && targetIds.has(l.parentId) && !targetIds.has(l.locId)) {
+            targetIds.add(l.locId);
+            added = true;
+          }
+        });
+      }
+
+      const items = [];
+      store.data.products.forEach(p => {
+        if (p.activeLot && targetIds.has(p.activeLot.locId)) {
+          items.push({ prod: p, lot: p.activeLot, isOpened: true });
+        }
+        p.unopenedLots.forEach(l => {
+          if (targetIds.has(l.locId)) {
+            items.push({ prod: p, lot: l, isOpened: false });
+          }
+        });
+      });
+
+      // 商品・詳細名称・容量・状態でグルーピング
+      const groupMap = new Map();
+      items.forEach(({ prod, lot, isOpened }) => {
+        const key = `${prod.prodId}__${lot.detailName || ''}__${lot.capacity}__${isOpened ? '1' : '0'}`;
+        if (!groupMap.has(key)) {
+          groupMap.set(key, { prod, lot, isOpened, count: 0, locs: new Set() });
+        }
+        const g = groupMap.get(key);
+        g.count += 1;
+        if (lot.locName) g.locs.add(lot.locName);
+      });
+      const grouped = Array.from(groupMap.values());
+
+      const listHtml = grouped.length ? `
+        <div class="tile-list" style="margin-bottom:12px; max-height:42vh; overflow-y:auto;">
+          ${grouped.map(g => {
+            const subParts = [];
+            if (g.lot.detailName && g.lot.detailName !== g.prod.name) subParts.push(g.lot.detailName);
+            if (!g.prod.isSupply) subParts.push(`${g.lot.capacity}${g.prod.unit}`);
+            if (loc.type === '部屋' && g.locs.size) subParts.push(Array.from(g.locs).join('/'));
+            return `
+              <div class="detail-row" style="cursor:default;">
+                <div class="detail-row-main">
+                  <div class="detail-row-title">
+                    <span class="badge ${g.isOpened ? 'badge-food' : 'badge-stock'}">${g.isOpened ? '開封中' : '未開封'}</span>
+                    <span>${esc(g.prod.name)}</span>
+                  </div>
+                  ${subParts.length ? `<div class="detail-row-sub">${esc(subParts.join(' ｜ '))}</div>` : ''}
+                </div>
+                <span class="tile-qty">×${g.count}個</span>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      ` : '<div class="empty-state" style="padding:20px 10px;">この場所に収納されている在庫はありません</div>';
+
+      const isStorage = loc.type !== '部屋';
+      const actionBtnsHtml = isStorage ? `
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <button type="button" class="btn btn-success" data-action="set-buy-loc-and-close" data-loc-id="${esc(loc.locId)}">この場所を登録先にセットして続けてスキャン</button>
+          <button type="button" class="btn btn-primary" data-action="set-use-loc-and-close" data-loc-id="${esc(loc.locId)}">この場所から取り出してスキャン開封</button>
+          <button type="button" class="btn btn-secondary" data-action="jump-loc-from-sheet" data-loc-id="${esc(loc.locId)}">保管場所ページで詳しく見る</button>
+        </div>
+      ` : `
+        <button type="button" class="btn btn-primary btn-full" data-action="jump-loc-from-sheet" data-loc-id="${esc(loc.locId)}">この部屋の棚・箱を見る</button>
+      `;
+
+      openSheet(`${loc.fullName}`, `${loc.type}（${loc.locId}）｜収納在庫 計 ${items.length}個`, `
+        ${listHtml}
+        ${actionBtnsHtml}
+      `);
+    }
+
     async function onCodeScanned(rawText) {
       if (store.scanLocked) return;
       const now = Date.now();
@@ -2334,16 +2433,15 @@
       const locId = parseLocationIdFromText(text);
       if (locId && store.data.locations.some(l => l.locId === locId)) {
         const loc = store.data.locations.find(l => l.locId === locId);
-        if (store.scanMode === 'use') {
-          store.scanUseLocId = locId; updateScanModeUI();
-          showToast(`取り出し元を「${loc.fullName}」にセットしました`);
-        } else if (loc.type !== '部屋') {
-          store.scanBuyLocId = locId; updateScanModeUI();
-          showToast(`登録先を「${loc.fullName}」にセットしました`);
-        } else {
-          store.selectedLocId = locId; switchView('loc');
-          showToast(`「${loc.fullName}」を開きました`);
+        if (store.scanMode === 'use' && loc.type !== '部屋') {
+          store.scanUseLocId = locId;
+          updateScanModeUI();
+        } else if (store.scanMode === 'buy' && loc.type !== '部屋') {
+          store.scanBuyLocId = locId;
+          updateScanModeUI();
         }
+        // 保管場所QRスキャン時は収納されている物一覧シートを表示する
+        openLocationItemsSheet(locId);
         return;
       }
 
@@ -2379,9 +2477,21 @@
         updateScanModeUI();
         openRestockSheet(prod, qty, isBuyMatch, bcInfo.capacity || null, bcInfo.detailName || '', store.scanBuyLocId || '');
       } else {
-        openSheet('商品情報を検索中...', `バーコード: ${text}`, '<div class="skeleton" style="height:80px;"></div>');
+        openSheet('商品情報を検索中...', `バーコード: ${text}`, `
+          <div style="background:var(--bg); border-radius:12px; padding:14px; margin-bottom:10px; font-size:13px; line-height:1.6;">
+            <div style="color:var(--success); font-weight:700;">✓ 端末キャッシュ（スプレッドシート登録済み商品）を照合済み（未登録）</div>
+            <div id="scanLookupStatus" style="color:var(--primary); font-weight:700; margin-top:4px;">⏳ Yahoo!ショッピング・楽天・オープンDBで検索中...</div>
+            <div style="font-size:11px; color:var(--muted); margin-top:6px;">※初回や数分ぶりの通信時は、GASサーバーの起動に3〜8秒かかる場合があります。</div>
+          </div>
+          <div class="skeleton" style="height:64px;"></div>
+        `);
+        const slowTimer = setTimeout(() => {
+          const stEl = document.getElementById('scanLookupStatus');
+          if (stEl) stEl.textContent = '⏳ GASサーバー起動中・外部DBへ問い合わせています（もう少々お待ちください）...';
+        }, 3500);
         let info = { found: false };
         try { info = await callServer('lookupBarcode', text); } catch {}
+        finally { clearTimeout(slowTimer); }
         if (document.getElementById('sheetBackdrop').classList.contains('open')) {
           const presetBindId = targetBuyProd ? targetBuyProd.prodId : '';
           const presetQty = targetBuyProd ? (targetBuyProd.buyCount || 1) : 1;
@@ -2548,19 +2658,31 @@
       const catVal = document.getElementById('bindCatFilter')?.value || 'ALL';
       const q = (document.getElementById('bindProdFilter')?.value || '').trim().toLowerCase();
 
-      const matched = store.data.products.filter(p => {
-        if (typeVal !== 'ALL' && p.itemType !== typeVal) return false;
-        if (catVal !== 'ALL' && p.category !== catVal) return false;
+      const matchByKeyword = (p) => {
         if (!q) return true;
         const allLots = [...(p.activeLot ? [p.activeLot] : []), ...p.unopenedLots];
         const detailNames = allLots.map(l => l.detailName).join(' ');
         const bcDetails = (p.barcodeInfos || []).map(b => `${b.code} ${b.detailName}`).join(' ');
         return (`${p.name} ${p.itemType} ${p.category} ${p.memo} ${detailNames} ${bcDetails}`).toLowerCase().includes(q);
+      };
+
+      let matched = store.data.products.filter(p => {
+        if (typeVal !== 'ALL' && p.itemType !== typeVal) return false;
+        if (catVal !== 'ALL' && p.category !== catVal) return false;
+        return matchByKeyword(p);
       });
+
+      let fallbackNote = '';
+      if (!matched.length && q && (typeVal !== 'ALL' || catVal !== 'ALL')) {
+        const crossMatched = store.data.products.filter(matchByKeyword);
+        if (crossMatched.length > 0) {
+          matched = crossMatched;
+          fallbackNote = '<div style="padding:7px 10px; background:var(--warning-soft); color:#b25000; font-size:11px; font-weight:700; border-bottom:0.5px solid var(--border);">絞り込み条件に一致がないため、全種別から一致した候補を表示しています</div>';
+        }
+      }
 
       if (cntEl) cntEl.textContent = `${matched.length}件`;
 
-      // 現在の選択が絞り込み結果に含まれていなければ、1件目（または空）に合わせる
       let currentId = hiddenInput.value;
       if (!matched.some(p => p.prodId === currentId)) {
         currentId = matched.length === 1 ? matched[0].prodId : '';
@@ -2573,7 +2695,7 @@
         return;
       }
 
-      listEl.innerHTML = matched.map(p => {
+      listEl.innerHTML = fallbackNote + matched.map(p => {
         const isSel = p.prodId === currentId;
         const catTag = (p.category && p.category !== '未分類' && p.category !== p.itemType) ? ` / ${p.category}` : '';
         return `
@@ -3129,7 +3251,7 @@
           ` : ''}
           ${prod.isFood && !prod.noExpiry ? `
             <div class="form-group">
-              <label>賞味期限</label>
+              <label>賞味期限（記入例：2026/12/31）</label>
               <input type="date" id="elExpiry" value="${esc(lot.expiryDate || '')}">
             </div>
           ` : ''}
@@ -3315,7 +3437,37 @@
         if (target.id === 'sheetBackdrop' && e.target !== target) return;
         closeSheet(); return;
       }
-      if (action === 'switch-view') { switchView(target.dataset.view); return; }
+      if (action === 'switch-view') {
+        switchView(target.dataset.view, true, target.dataset.fromNav === '1');
+        return;
+      }
+      if (action === 'set-buy-loc-and-close') {
+        const lid = target.dataset.locId || '';
+        const loc = store.data.locations.find(l => l.locId === lid);
+        store.scanMode = 'buy';
+        store.scanBuyLocId = lid;
+        updateScanModeUI();
+        closeSheet();
+        if (loc) showToast(`登録先を「${loc.fullName}」にセットしました`);
+        return;
+      }
+      if (action === 'set-use-loc-and-close') {
+        const lid = target.dataset.locId || '';
+        const loc = store.data.locations.find(l => l.locId === lid);
+        store.scanMode = 'use';
+        store.scanUseLocId = lid;
+        updateScanModeUI();
+        closeSheet();
+        if (loc) showToast(`取り出し元を「${loc.fullName}」にセットしました`);
+        return;
+      }
+      if (action === 'jump-loc-from-sheet') {
+        const lid = target.dataset.locId || '';
+        closeSheet();
+        store.selectedLocId = lid;
+        switchView('loc');
+        return;
+      }
       if (action === 'set-stock-type') {
         store.stockTypeTab = target.dataset.type;
         store.stockFilter = 'ALL';
@@ -3593,9 +3745,15 @@
         await runOptimistic(
           (d) => {
             const loc = d.locations.find(l => l.locId === newLocId);
-            d.products.forEach(p => p.unopenedLots.forEach(l => {
-              if (idSet.has(l.lotId)) { l.locId = newLocId; l.locName = loc ? loc.fullName : ''; }
-            }));
+            d.products.forEach(p => {
+              if (p.activeLot && idSet.has(p.activeLot.lotId)) {
+                p.activeLot.locId = newLocId;
+                p.activeLot.locName = loc ? loc.fullName : '';
+              }
+              p.unopenedLots.forEach(l => {
+                if (idSet.has(l.lotId)) { l.locId = newLocId; l.locName = loc ? loc.fullName : ''; }
+              });
+            });
           },
           () => callServer('moveLotsLocationBatch', ids, newLocId, getUserId()),
           `${ids.length}個を収納しました`
