@@ -137,10 +137,33 @@
 
     .container { padding: 12px 16px 0; max-width: 600px; margin: 0 auto; }
 
-    input[type="text"], input[type="password"], input[type="number"], input[type="date"], select {
+    input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="date"], select {
       width: 100%; padding: 12px 14px; border-radius: var(--radius-md);
       border: 1px solid var(--border); background: var(--surface);
       font-size: 16px; color: var(--text); outline: none;
+    }
+    input[type="search"] { -webkit-appearance: none; appearance: none; }
+    .expiry-input-wrap {
+      flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px;
+    }
+    .expiry-text-input {
+      flex: 1; min-width: 0; padding: 9px 10px !important; font-size: 15px !important;
+    }
+    .expiry-cal-btn {
+      position: relative; width: 40px; height: 40px; flex-shrink: 0;
+      border-radius: 10px; border: 1px solid var(--border); background: var(--surface);
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 17px; cursor: pointer; overflow: hidden;
+    }
+    .expiry-cal-native {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      opacity: 0; cursor: pointer; border: none; padding: 0;
+    }
+    .expiry-clear-btn {
+      width: 34px; height: 40px; flex-shrink: 0;
+      border-radius: 10px; border: 1px solid var(--border); background: var(--bg);
+      color: var(--muted); font-size: 16px; font-weight: 700; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center;
     }
     input:focus, select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
     .input-invalid { border-color: var(--danger) !important; box-shadow: 0 0 0 3px var(--danger-soft) !important; }
@@ -721,7 +744,7 @@
       if (fromConfig && !fromConfig.includes('ここに自分のID')) return fromConfig;
       return String(localStorage.getItem('home_stock_api_url') || '').trim();
     };
-    const CACHE_KEY = 'home_stock_cache_v5_7';
+    const CACHE_KEY = 'home_stock_cache_v5_8';
 
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
@@ -749,6 +772,7 @@
       searchQuery: '',
       selectedLocId: URL_LOC || '',
       scannedLocId: '',
+      scanLocMoveMode: false,
       selectedUserId: '',
       scanMode: 'buy',
       scanUseLocId: '',
@@ -821,9 +845,14 @@
         return;
       }
 
-      // 2-2. 保管場所QRスキャン全画面を開いていればスキャン画面へ戻る
+      // 2-2. 保管場所QRスキャン全画面（移動モード中なら一覧に戻し、そうでなければスキャン画面へ戻る）
       if (store.view === 'scanLoc') {
-        switchView('scan', false);
+        if (store.scanLocMoveMode) {
+          store.scanLocMoveMode = false;
+          renderScanLocView();
+        } else {
+          switchView('scan', false);
+        }
         if (store.historyDepth === 0) pushAppHistory();
         return;
       }
@@ -1207,43 +1236,115 @@
       return Math.round((target - today) / (1000 * 60 * 60 * 24));
     }
 
+    // 数値入力（全角数字対応）の安全な読み取り
+    function parseNumInput(val, fallback = 0) {
+      const norm = String(val ?? '').normalize('NFKC').replace(/[^0-9.\-]/g, '').trim();
+      if (!norm) return fallback;
+      const n = Number(norm);
+      return Number.isFinite(n) ? n : fallback;
+    }
+
+    // 賞味期限の手入力文字列を YYYY-MM-DD へ正規化（空欄は ''、不正値は null）
+    function normalizeExpiryInput(raw) {
+      const s = String(raw || '').normalize('NFKC').trim();
+      if (!s) return '';
+      const validYmd = (y, m, d) => {
+        if (y < 2000 || y > 2099 || m < 1 || m > 12) return null;
+        const maxDay = new Date(y, m, 0).getDate();
+        if (d < 1 || d > maxDay) return null;
+        return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      };
+
+      // 区切り文字あり: YYYY-M-D / YYYY/M/D / YYYY.M.D
+      let m = s.match(/^(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})$/);
+      if (m) return validYmd(Number(m[1]), Number(m[2]), Number(m[3]));
+
+      // 2桁年区切り: YY/M/D
+      m = s.match(/^(\d{2})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})$/);
+      if (m) return validYmd(2000 + Number(m[1]), Number(m[2]), Number(m[3]));
+
+      // 年月のみ区切り: YYYY/M → その月の末日
+      m = s.match(/^(\d{4})[\/\-\.](\d{1,2})$/);
+      if (m) {
+        const y = Number(m[1]), mo = Number(m[2]);
+        if (mo < 1 || mo > 12) return null;
+        return validYmd(y, mo, new Date(y, mo, 0).getDate());
+      }
+
+      // 数字のみ 8桁: YYYYMMDD
+      m = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+      if (m) return validYmd(Number(m[1]), Number(m[2]), Number(m[3]));
+
+      // 数字のみ 6桁: 20YYMM（2020年以降の年月→末日）または YYMMDD
+      m = s.match(/^(\d{2})(\d{2})(\d{2})$/);
+      if (m) {
+        const a = Number(m[1]), b = Number(m[2]), c = Number(m[3]);
+        if (a === 20 && b >= 20 && c >= 1 && c <= 12) {
+          const y = 2000 + b;
+          return validYmd(y, c, new Date(y, c, 0).getDate());
+        }
+        return validYmd(2000 + a, b, c);
+      }
+
+      return null;
+    }
+
+    function buildSingleExpiryFieldHtml(inputId, value = '', extraClass = '', extraAttrs = '') {
+      const norm = normalizeExpiryInput(value);
+      const dispVal = norm === null ? String(value || '') : norm;
+      return `
+        <div class="expiry-input-wrap">
+          <input type="text" inputmode="numeric" ${inputId ? `id="${inputId}"` : ''} class="expiry-text-input ${extraClass}" ${extraAttrs} value="${esc(dispVal)}" placeholder="例: 20271231" autocomplete="off">
+          <label class="expiry-cal-btn" title="カレンダーから選択">
+            <span>📅</span>
+            <input type="date" class="expiry-cal-native" value="${esc(norm || '')}" tabindex="-1">
+          </label>
+          <button type="button" class="expiry-clear-btn" data-action="clear-expiry-input" title="クリア">×</button>
+        </div>
+      `;
+    }
+
     function renderPerItemExpiryInputs(containerId, count, overrideValues = null) {
       const wrap = document.getElementById(containerId);
       if (!wrap) return;
-      const n = Math.max(0, Math.min(20, Math.floor(Number(count) || 0)));
-      const prevEls = Array.from(wrap.querySelectorAll('input[type="date"]'));
+      const n = Math.max(0, Math.min(20, Math.floor(parseNumInput(count, 0))));
+      const prevEls = Array.from(wrap.querySelectorAll('input.per-item-expiry'));
       const prevVals = overrideValues || prevEls.map(el => el.value);
       const prevAuto = prevEls.map(el => el.dataset.autoSynced !== '0');
       const firstVal = prevVals[0] || '';
       if (n === 0) { wrap.innerHTML = ''; return; }
-      let html = '<div style="font-size:11px; color:var(--muted); margin-bottom:2px;">初期値は未設定です（記入例：2026/12/31）</div>';
+      let html = '<div style="font-size:11px; color:var(--muted); margin-bottom:4px;">初期値は空欄です。8桁数字（例: 20271231）で手入力するか 📅 で選択できます。</div>';
       for (let i = 0; i < n; i++) {
         const val = (i < prevVals.length && prevVals[i]) ? prevVals[i] : firstVal;
         const isAuto = i === 0 ? '1' : ((i < prevAuto.length ? prevAuto[i] : true) ? '1' : '0');
         html += `
           <div class="expiry-item-row">
             <span>${n === 1 ? '賞味期限' : `${i + 1}個目`}</span>
-            <input type="date" class="per-item-expiry" data-idx="${i}" data-auto-synced="${isAuto}" value="${esc(val)}" placeholder="2026-12-31">
+            ${buildSingleExpiryFieldHtml('', val, 'per-item-expiry', `data-idx="${i}" data-auto-synced="${isAuto}"`)}
           </div>
         `;
       }
       wrap.innerHTML = html;
 
       const inputs = Array.from(wrap.querySelectorAll('input.per-item-expiry'));
-      if (inputs.length > 1) {
-        inputs[0].addEventListener('change', () => {
-          const v = inputs[0].value;
-          for (let j = 1; j < inputs.length; j++) {
-            if (!inputs[j].value || inputs[j].dataset.autoSynced === '1') {
-              inputs[j].value = v;
-              inputs[j].dataset.autoSynced = '1';
-            }
-          }
-        });
+      const syncFromFirst = () => {
+        if (inputs.length <= 1) return;
+        const v = inputs[0].value;
         for (let j = 1; j < inputs.length; j++) {
-          inputs[j].addEventListener('change', () => {
-            inputs[j].dataset.autoSynced = '0';
-          });
+          if (!inputs[j].value || inputs[j].dataset.autoSynced === '1') {
+            inputs[j].value = v;
+            inputs[j].dataset.autoSynced = '1';
+            const cal = inputs[j].closest('.expiry-input-wrap')?.querySelector('.expiry-cal-native');
+            if (cal) cal.value = normalizeExpiryInput(v) || '';
+          }
+        }
+      };
+      if (inputs.length > 1) {
+        inputs[0].addEventListener('change', syncFromFirst);
+        inputs[0].addEventListener('blur', syncFromFirst);
+        for (let j = 1; j < inputs.length; j++) {
+          inputs[j].addEventListener('input', () => { inputs[j].dataset.autoSynced = '0'; });
+          inputs[j].addEventListener('change', () => { inputs[j].dataset.autoSynced = '0'; });
         }
       }
     }
@@ -1251,7 +1352,31 @@
     function readPerItemExpiryInputs(containerId) {
       const wrap = document.getElementById(containerId);
       if (!wrap) return [];
-      return Array.from(wrap.querySelectorAll('input.per-item-expiry')).map(el => el.value || '');
+      return Array.from(wrap.querySelectorAll('input.per-item-expiry')).map(el => {
+        const norm = normalizeExpiryInput(el.value);
+        return norm === null ? String(el.value || '').trim() : norm;
+      });
+    }
+
+    function validatePerItemExpiryInputs(containerId) {
+      const wrap = document.getElementById(containerId);
+      if (!wrap) return true;
+      const els = Array.from(wrap.querySelectorAll('input.per-item-expiry'));
+      for (const el of els) {
+        const raw = String(el.value || '').trim();
+        if (!raw) continue;
+        const norm = normalizeExpiryInput(raw);
+        if (norm === null) {
+          el.classList.add('input-invalid');
+          el.focus();
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          showToast('賞味期限の形式が正しくありません（例: 20271231 または 2027-12-31）');
+          setTimeout(() => el.classList.remove('input-invalid'), 2500);
+          return false;
+        }
+        el.value = norm;
+      }
+      return true;
     }
 
     function downloadCsv(filename, rows) {
@@ -1267,6 +1392,7 @@
       if (store.view === 'scan' && view !== 'scan') stopCamera();
       store.view = view;
       if (view !== 'stock') store.selectedProdId = '';
+      if (view !== 'scanLoc') store.scanLocMoveMode = false;
       if (fromBottomNav) {
         // 下部メニュー直接遷移時はそれまでの履歴をリセットし、戻るジェスチャーの戻り先を必ず 'scan' にする
         store.navHistory = (view === 'scan') ? ['scan'] : ['scan', view];
@@ -2388,7 +2514,7 @@
       if (btn) btn.textContent = 'カメラ起動';
     }
 
-    // 保管場所QRスキャン時に、その場所へ収納されている物一覧を全画面ページで表示する
+    // 保管場所QRスキャン時に、その場所へ収納されている物一覧＆他の棚・箱への移動機能を全画面ページで表示する
     function renderScanLocView() {
       const area = document.getElementById('scanLocFullArea');
       if (!area) return;
@@ -2419,6 +2545,72 @@
           if (targetIds.has(l.locId)) items.push({ prod: p, lot: l, isOpened: false });
         });
       });
+
+      if (!items.length && store.scanLocMoveMode) {
+        store.scanLocMoveMode = false;
+      }
+
+      const isStorage = loc.type !== '部屋';
+      const modeSwitchHtml = items.length ? `
+        <div class="segmented" style="margin-bottom:12px;">
+          <button type="button" class="seg-btn ${!store.scanLocMoveMode ? 'active' : ''}" data-action="set-scanloc-mode" data-move="0">中身一覧</button>
+          <button type="button" class="seg-btn ${store.scanLocMoveMode ? 'active' : ''}" data-action="set-scanloc-mode" data-move="1">選んで他の棚・箱へ移動</button>
+        </div>
+      ` : '';
+
+      if (store.scanLocMoveMode && items.length) {
+        const moveRowsHtml = items.map(({ prod, lot, isOpened }) => {
+          const bgCls = `type-bg-${esc(prod.itemType)}`;
+          const subParts = [];
+          if (lot.detailName && lot.detailName !== prod.name) subParts.push(lot.detailName);
+          if (!prod.isSupply) subParts.push(`${lot.capacity}${prod.unit}`);
+          if (lot.expiryDate) subParts.push(`期限 ${formatExpiryShort(lot.expiryDate)}`);
+          if (loc.type === '部屋' && lot.locName) subParts.push(lot.locName);
+          return `
+            <label class="detail-row ${bgCls}" style="cursor:pointer;">
+              <div style="display:flex; align-items:center; gap:10px; flex:1; min-width:0;">
+                <input type="checkbox" class="scanloc-move-chk" value="${esc(lot.lotId)}" style="width:20px; height:20px; accent-color:var(--primary); flex-shrink:0;">
+                <div class="detail-row-main">
+                  <div class="detail-row-title">
+                    <span class="badge ${isOpened ? 'badge-food' : 'badge-stock'}">${isOpened ? '開封中' : '未開封'}</span>
+                    <span>${esc(prod.name)}</span>
+                  </div>
+                  ${subParts.length ? `<div class="detail-row-sub">${esc(subParts.join(' ｜ '))}</div>` : ''}
+                </div>
+              </div>
+            </label>
+          `;
+        }).join('');
+
+        area.innerHTML = `
+          <div class="card">
+            <div class="card-header" style="margin-bottom:4px;">
+              <div class="badges">
+                <span class="badge badge-loc">${esc(loc.type)}</span>
+                <span class="badge badge-cat">${esc(loc.locId)}</span>
+              </div>
+              <span class="remain-tag" style="color:var(--primary);">収納 計 ${items.length}個</span>
+            </div>
+            <h2 class="card-title">${esc(loc.fullName)}</h2>
+          </div>
+          ${modeSwitchHtml}
+          <div class="card">
+            <div class="section-title">移動先の棚・箱を選択</div>
+            <div class="card-meta" style="margin-bottom:8px;">部屋 → 棚 → 箱 で選ぶか、移動先のQRをスキャンしてください。</div>
+            ${buildLocPickerHtml('scanLocMoveTarget', '', false)}
+          </div>
+          <div class="card">
+            <div class="card-header" style="margin-bottom:8px;">
+              <div class="section-title" style="margin:0;">移動する在庫を選択 (<span id="scanLocSelCnt">0</span>/${items.length}個)</div>
+              <button type="button" class="btn btn-secondary btn-sm" data-action="toggle-scanloc-move-all">全選択</button>
+            </div>
+            <div class="tile-list" style="margin-bottom:10px; box-shadow:none; border:0.5px solid var(--border);">${moveRowsHtml}</div>
+            <button type="button" class="btn btn-success btn-full" data-action="move-selected-from-scanloc">選択した在庫を移動する</button>
+          </div>
+        `;
+        setCascadingLocValue('scanLocMoveTarget', '');
+        return;
+      }
 
       const groupMap = new Map();
       items.forEach(({ prod, lot, isOpened }) => {
@@ -2460,7 +2652,6 @@
         </div>
       ` : '<div class="card"><div class="empty-state" style="padding:24px 10px;">この場所に収納されている在庫はありません</div></div>';
 
-      const isStorage = loc.type !== '部屋';
       const actionBtnsHtml = isStorage ? `
         <div style="display:flex; flex-direction:column; gap:8px; margin-top:10px;">
           <button type="button" class="btn btn-success" data-action="set-buy-loc-and-scan" data-loc-id="${esc(loc.locId)}">この場所を登録先にセットして続けてスキャン</button>
@@ -2484,6 +2675,7 @@
           <h2 class="card-title">${esc(loc.fullName)}</h2>
           ${actionBtnsHtml}
         </div>
+        ${modeSwitchHtml}
         <div style="font-size:13px; font-weight:700; color:var(--muted); margin:4px 0 8px 4px;">
           収納されている物一覧（タップで商品詳細へ）
         </div>
@@ -2574,6 +2766,7 @@
         }
         // 保管場所QRスキャン時は収納されている物一覧を全画面ページで表示する
         store.scannedLocId = locId;
+        store.scanLocMoveMode = false;
         switchView('scanLoc');
         return;
       }
@@ -2688,7 +2881,7 @@
             <div class="control-row">
               <div class="inline-field">
                 <span>容量</span>
-                <input type="number" id="mCap" value="${initialCap}" min="1" step="any" inputmode="decimal">
+                <input type="number" id="mCap" class="auto-select-num" value="${initialCap}" min="1" step="any" inputmode="decimal">
                 <span>${esc(prod.unit)}</span>
               </div>
               <div class="stepper">
@@ -3011,8 +3204,8 @@
             既存の<strong>登録名称</strong>にバーコードを紐づけ、そのまま在庫個数まで1回で登録します。
           </div>
           <div class="form-group">
-            <label>バーコード（必須）</label>
-            <input type="text" id="bindBarcodeInput" value="${esc(barcode)}" placeholder="バーコード番号を入力">
+            <label>バーコード（任意・バーコードのない商品は空欄でOK）</label>
+            <input type="text" id="bindBarcodeInput" value="${esc(barcode)}" placeholder="空欄のまま在庫だけ追加できます">
           </div>
           <div class="grid-2" style="margin-bottom:8px;">
             <div class="form-group" style="margin-bottom:0;">
@@ -3050,11 +3243,11 @@
           <div class="grid-2">
             <div id="bindCapWrap" class="form-group">
               <label id="bindCapLabel">容量（必須）</label>
-              <input type="number" id="bindCapInput" value="${extInfo.capacity || ''}" placeholder="例：500" min="1" step="any" inputmode="decimal">
+              <input type="number" id="bindCapInput" class="auto-select-num" value="${extInfo.capacity || ''}" placeholder="例：500" min="1" step="any" inputmode="decimal">
             </div>
             <div class="form-group">
               <label>登録する個数（0なら紐づけのみ）</label>
-              <input type="number" id="bindCountInput" value="${presetQty}" min="0" inputmode="numeric">
+              <input type="text" id="bindCountInput" class="auto-select-num" value="${presetQty}" inputmode="numeric" pattern="[0-9]*">
             </div>
           </div>
           <div id="bindPriceWrap" class="form-group">
@@ -3128,13 +3321,13 @@
               <div id="npCapWrap" class="form-group">
                 <label>1パック容量（必須）</label>
                 <div class="input-with-unit">
-                  <input type="number" id="npCap" value="${extInfo.capacity || 1}" min="1" step="any" inputmode="decimal">
+                  <input type="number" id="npCap" class="auto-select-num" value="${extInfo.capacity || 1}" min="1" step="any" inputmode="decimal">
                   <select id="npUnit">${unitOpts}</select>
                 </div>
               </div>
               <div class="form-group">
                 <label>個数</label>
-                <input type="number" id="npCount" value="${presetQty}" min="0" inputmode="numeric">
+                <input type="text" id="npCount" class="auto-select-num" value="${presetQty}" inputmode="numeric" pattern="[0-9]*">
               </div>
             </div>
 
@@ -3164,7 +3357,7 @@
 
           <div id="npSupplyCountWrap" class="form-group hidden">
             <label>個数</label>
-            <input type="number" id="npSupplyCount" value="${presetQty}" min="1" inputmode="numeric">
+            <input type="text" id="npSupplyCount" class="auto-select-num" value="${presetQty}" inputmode="numeric" pattern="[0-9]*">
           </div>
 
           <div class="form-group">
@@ -3373,7 +3566,7 @@
             </div>
             <div class="form-group">
               <label>容量（${esc(prod.unit)}）</label>
-              <input type="number" id="elCap" value="${lot.capacity}" min="1" step="any" inputmode="decimal">
+              <input type="number" id="elCap" class="auto-select-num" value="${lot.capacity}" min="1" step="any" inputmode="decimal">
             </div>
             <div class="form-group">
               <label>購入価格</label>
@@ -3389,8 +3582,8 @@
           ` : ''}
           ${prod.isFood ? `
             <div class="form-group">
-              <label>賞味期限（記入例：2026/12/31）</label>
-              <input type="date" id="elExpiry" value="${esc(lot.expiryDate || '')}">
+              <label>賞味期限（8桁数字 例: 20271231 または 📅 で選択）</label>
+              ${buildSingleExpiryFieldHtml('elExpiry', lot.expiryDate || '')}
             </div>
           ` : ''}
           <div class="form-group">
@@ -3696,6 +3889,60 @@
         await requestDisposeLot(target.dataset.prodId, target.dataset.lotId, target.dataset.lotStatus || '未開封', true);
         return;
       }
+      if (action === 'clear-expiry-input') {
+        const wrap = target.closest('.expiry-input-wrap');
+        const txt = wrap?.querySelector('.expiry-text-input');
+        const cal = wrap?.querySelector('.expiry-cal-native');
+        if (txt) {
+          txt.value = '';
+          txt.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        if (cal) cal.value = '';
+        return;
+      }
+      if (action === 'set-scanloc-mode') {
+        const nextMove = target.dataset.move === '1';
+        if (nextMove !== store.scanLocMoveMode) {
+          store.scanLocMoveMode = nextMove;
+          if (nextMove) pushAppHistory();
+          renderScanLocView();
+        }
+        return;
+      }
+      if (action === 'toggle-scanloc-move-all') {
+        const chks = Array.from(document.querySelectorAll('.scanloc-move-chk'));
+        const all = chks.length > 0 && chks.every(c => c.checked);
+        chks.forEach(c => { c.checked = !all; });
+        target.textContent = all ? '全選択' : '全解除';
+        const cntEl = document.getElementById('scanLocSelCnt');
+        if (cntEl) cntEl.textContent = all ? '0' : String(chks.length);
+        return;
+      }
+      if (action === 'move-selected-from-scanloc') {
+        const ids = Array.from(document.querySelectorAll('.scanloc-move-chk:checked')).map(c => c.value);
+        if (!ids.length) { showToast('移動する在庫にチェックを入れてください'); return; }
+        const newLocId = document.getElementById('scanLocMoveTarget')?.value || '';
+        if (!newLocId) { showToast('移動先の棚・箱を選択してください'); return; }
+        if (newLocId === store.scannedLocId) { showToast('現在とは別の棚・箱を選択してください'); return; }
+        const idSet = new Set(ids);
+        const dstLoc = store.data.locations.find(l => l.locId === newLocId);
+        await runOptimistic(
+          (d) => {
+            const locObj = d.locations.find(l => l.locId === newLocId);
+            d.products.forEach(p => {
+              getActiveLots(p).forEach(l => {
+                if (idSet.has(l.lotId)) { l.locId = newLocId; l.locName = locObj ? locObj.fullName : ''; }
+              });
+              p.unopenedLots.forEach(l => {
+                if (idSet.has(l.lotId)) { l.locId = newLocId; l.locName = locObj ? locObj.fullName : ''; }
+              });
+            });
+          },
+          () => callServer('moveLotsLocationBatch', ids, newLocId, getUserId()),
+          `${ids.length}個を「${dstLoc ? dstLoc.fullName : newLocId}」へ移動しました`
+        );
+        return;
+      }
       if (action === 'jump-loc-from-scan') {
         const lid = target.dataset.locId || '';
         store.selectedLocId = lid;
@@ -3924,6 +4171,9 @@
         const prod = store.data.products.find(p => p.prodId === pid);
         if (!prod) return;
         if (!prod.isSupply && !requireField(document.getElementById('mCap'), '容量を1以上で入力してください', true)) return;
+        if (prod.isFood && document.getElementById('mExpiryList') && !document.getElementById('mExpiryWrap')?.classList.contains('hidden')) {
+          if (!validatePerItemExpiryInputs('mExpiryList')) return;
+        }
         const fromBuy = target.dataset.fromBuy === '1';
         const qty = Number(document.getElementById('mQty').textContent) || 1;
         const locId = document.getElementById('mLoc').value;
@@ -3959,6 +4209,14 @@
       if (action === 'submit-lot-detail') {
         const prod = store.data.products.find(p => p.prodId === target.dataset.prodId);
         if (prod && !prod.isSupply && !requireField(document.getElementById('elCap'), '容量を1以上で入力してください', true)) return;
+        const elExpEl = document.getElementById('elExpiry');
+        if (elExpEl && elExpEl.value.trim() && normalizeExpiryInput(elExpEl.value) === null) {
+          elExpEl.classList.add('input-invalid');
+          elExpEl.focus();
+          showToast('賞味期限の形式が正しくありません（例: 20271231 または 2027-12-31）');
+          setTimeout(() => elExpEl.classList.remove('input-invalid'), 2500);
+          return;
+        }
         const payload = {
           lotId: target.dataset.lotId,
           locId: document.getElementById('elLoc').value,
@@ -3966,7 +4224,12 @@
           capacity: document.getElementById('elCap') ? document.getElementById('elCap').value : 1,
           price: document.getElementById('elPrice') ? document.getElementById('elPrice').value : 0,
           taxType: document.getElementById('elTaxType') ? document.getElementById('elTaxType').value : '税込',
-          expiryDate: document.getElementById('elExpiry') ? document.getElementById('elExpiry').value : '',
+          expiryDate: (() => {
+            const el = document.getElementById('elExpiry');
+            if (!el) return '';
+            const norm = normalizeExpiryInput(el.value);
+            return norm === null ? '' : norm;
+          })(),
           excludeFromCalc: document.getElementById('elExclude') ? document.getElementById('elExclude').checked : false,
           userId: getUserId()
         };
@@ -4125,6 +4388,8 @@
         const category = catSel === '__NEW__' ? document.getElementById('npCatNew').value.trim() : catSel;
 
         if (!isSupply && !requireField(document.getElementById('npCap'), '1パック容量を1以上で入力してください', true)) return;
+        const noExpiryPre = isFood && document.getElementById('npNoExpiry').checked;
+        if (isFood && !noExpiryPre && !validatePerItemExpiryInputs('npExpiryList')) return;
 
         const noExpiry = isFood && document.getElementById('npNoExpiry').checked;
         const expiryDates = (isFood && !noExpiry) ? readPerItemExpiryInputs('npExpiryList') : [];
@@ -4132,7 +4397,7 @@
         const barcodeVal = document.getElementById('npBarcode').value.trim();
         const detailNameVal = isSupply ? '' : document.getElementById('npDetailName').value.trim();
         const capVal = isSupply ? 1 : Number(document.getElementById('npCap').value);
-        const countVal = isSupply ? Number(document.getElementById('npSupplyCount').value) : Number(document.getElementById('npCount').value);
+        const countVal = isSupply ? Math.max(1, Math.floor(parseNumInput(document.getElementById('npSupplyCount').value, 1))) : Math.max(0, Math.floor(parseNumInput(document.getElementById('npCount').value, 0)));
         const priceVal = isSupply ? 0 : Number(document.getElementById('npPrice').value);
         const taxVal = isSupply ? '税込' : document.getElementById('npTaxType').value;
         const locVal = document.getElementById('npLoc').value;
@@ -4209,10 +4474,6 @@
 
       if (action === 'submit-bind-barcode') {
         const barcodeVal = (document.getElementById('bindBarcodeInput')?.value || '').trim();
-        if (!barcodeVal) {
-          requireField(document.getElementById('bindBarcodeInput'), 'バーコードを入力してください');
-          return;
-        }
         const prodId = document.getElementById('bindProdId')?.value || '';
         if (!prodId) {
           showToast('紐づけ先の登録名称をタップして選択してください');
@@ -4228,9 +4489,15 @@
         const isFood = prod.isFood;
         if (!isSupply && !requireField(document.getElementById('bindCapInput'), '容量を1以上で入力してください', true)) return;
 
-        const count = Math.max(0, Math.floor(Number(document.getElementById('bindCountInput')?.value) || 0));
+        const count = Math.max(0, Math.floor(parseNumInput(document.getElementById('bindCountInput')?.value, 0)));
+        if (!barcodeVal && count <= 0) {
+          requireField(document.getElementById('bindCountInput'), 'バーコードなしの場合は個数を1以上で入力してください', true);
+          return;
+        }
         const openNow = !isSupply && Boolean(document.getElementById('bindOpenNow')?.checked);
         const allowExpiry = isFood && (!prod.noExpiry || Boolean(document.getElementById('bindForceExpiry')?.checked));
+        if (allowExpiry && !validatePerItemExpiryInputs('bindExpiryList')) return;
+
         const payload = {
           prodId: prodId,
           barcode: barcodeVal,
@@ -4249,7 +4516,9 @@
         };
         store.lastItemType = prod.itemType;
         localStorage.setItem('home_stock_last_type', prod.itemType);
-        const msg = count > 0 ? `「${prod.name}」に紐づけて ${count}個登録しました` : `「${prod.name}」にバーコードを紐づけました`;
+        const msg = barcodeVal
+          ? (count > 0 ? `「${prod.name}」に紐づけて ${count}個登録しました` : `「${prod.name}」にバーコードを紐づけました`)
+          : `「${prod.name}」に ${count}個追加しました`;
         await runBlocking(target, '保存中...', () => callServer('bindBarcodeAndAddLots', payload), msg, true);
         return;
       }
@@ -4357,7 +4626,24 @@
     });
 
     document.addEventListener('change', (e) => {
-      const id = e.target && e.target.id;
+      const el = e.target;
+      if (!el) return;
+      // カレンダーアイコンから日付を選んだら隣の手入力欄へ反映
+      if (el.classList && el.classList.contains('expiry-cal-native')) {
+        const txt = el.closest('.expiry-input-wrap')?.querySelector('.expiry-text-input');
+        if (txt) {
+          txt.value = el.value || '';
+          txt.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        return;
+      }
+      // 保管場所スキャン移動モードのチェック数表示を更新
+      if (el.classList && el.classList.contains('scanloc-move-chk')) {
+        const cntEl = document.getElementById('scanLocSelCnt');
+        if (cntEl) cntEl.textContent = String(document.querySelectorAll('.scanloc-move-chk:checked').length);
+        return;
+      }
+      const id = el.id;
       if (!id) return;
       if (id === 'bindTypeFilter' || id === 'bindCatFilter') {
         refreshBindCandidateList();
@@ -4366,7 +4652,52 @@
       } else if (id === 'bindOpenNow') {
         const pid = document.getElementById('bindProdId')?.value;
         const p = store.data.products.find(x => x.prodId === pid);
-        document.getElementById('bindAddBuyWrap')?.classList.toggle('hidden', !(p && !p.isSupply && e.target.checked));
+        document.getElementById('bindAddBuyWrap')?.classList.toggle('hidden', !(p && !p.isSupply && el.checked));
+      }
+    });
+
+    // 個数・容量入力欄をタップした瞬間に全選択してそのまま上書き入力できるようにする
+    document.addEventListener('focusin', (e) => {
+      const el = e.target;
+      if (!el || !el.classList || !el.classList.contains('auto-select-num')) return;
+      el.dataset.justFocused = '1';
+      const doSelect = () => {
+        try { el.select(); } catch {}
+        try { if (el.type === 'text') el.setSelectionRange(0, el.value.length); } catch {}
+      };
+      doSelect();
+      setTimeout(doSelect, 30);
+      setTimeout(() => { delete el.dataset.justFocused; }, 450);
+    });
+
+    document.addEventListener('mouseup', (e) => {
+      const el = e.target;
+      if (el && el.dataset && el.dataset.justFocused === '1') {
+        e.preventDefault();
+        delete el.dataset.justFocused;
+      }
+    });
+
+    // 賞味期限の手入力欄からフォーカスが外れたら YYYY-MM-DD に自動整形
+    document.addEventListener('focusout', (e) => {
+      const el = e.target;
+      if (!el || !el.classList || !el.classList.contains('expiry-text-input')) return;
+      const raw = String(el.value || '').trim();
+      if (!raw) {
+        el.classList.remove('input-invalid');
+        const cal = el.closest('.expiry-input-wrap')?.querySelector('.expiry-cal-native');
+        if (cal) cal.value = '';
+        return;
+      }
+      const norm = normalizeExpiryInput(raw);
+      if (norm) {
+        el.value = norm;
+        el.classList.remove('input-invalid');
+        const cal = el.closest('.expiry-input-wrap')?.querySelector('.expiry-cal-native');
+        if (cal) cal.value = norm;
+      } else {
+        el.classList.add('input-invalid');
+        showToast('賞味期限は 20271231 のように入力してください');
       }
     });
 
