@@ -1,4 +1,4 @@
-const CACHE_NAME = 'home-stock-v5.8';
+const CACHE_NAME = 'home-stock-v5.9';
 const ASSETS = ['./', './index.html', './config.js', './manifest.json'];
 
 self.addEventListener('install', (event) => {
