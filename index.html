@@ -566,6 +566,10 @@
           <button type="button" class="step-btn" data-action="step" data-target="buyConfirmQty" data-delta="1">＋</button>
         </div>
       </div>
+      <div class="form-group" style="text-align:left; margin-bottom:12px;">
+        <label style="font-size:11px;">買い物メモ（任意・特売条件やお店など）</label>
+        <input type="text" id="buyConfirmMemo" placeholder="例：特売のときだけ / ドラッグストアで" style="padding:9px 11px; font-size:14px;">
+      </div>
       <div style="display:flex; flex-direction:column; gap:8px;">
         <button id="btnBuyConfirmYes" class="btn btn-primary" data-action="confirm-buy-action" data-add-buy="1">買い物リストに追加する</button>
         <button id="btnBuyConfirmNo" class="btn btn-secondary" data-action="confirm-buy-action" data-add-buy="0">追加しない</button>
@@ -651,9 +655,8 @@
     <!-- ③ スキャン -->
     <section id="viewScan" class="hidden">
       <div class="segmented">
-        <button type="button" class="seg-btn active" data-action="set-scan-mode" data-mode="buy">買う・登録</button>
-        <button type="button" class="seg-btn" data-action="set-scan-mode" data-mode="manage">在庫操作</button>
-        <button type="button" class="seg-btn" data-action="set-scan-mode" data-mode="dispose">廃棄・消費</button>
+        <button type="button" class="seg-btn active" data-action="set-scan-mode" data-mode="buy">追加（登録・補充）</button>
+        <button type="button" class="seg-btn" data-action="set-scan-mode" data-mode="update">更新（消費・移動・編集）</button>
       </div>
 
       <div class="card">
@@ -830,7 +833,7 @@
       if (fromConfig && !fromConfig.includes('ここに自分のID')) return fromConfig;
       return String(localStorage.getItem('home_stock_api_url') || '').trim();
     };
-    const CACHE_KEY = 'home_stock_cache_v6_0';
+    const CACHE_KEY = 'home_stock_cache_v6_1';
 
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
@@ -1242,30 +1245,42 @@
     function getBuyItemsForProd(prod) {
       if (!prod) return [];
       if (Array.isArray(prod.buyItems) && prod.buyItems.length) return prod.buyItems;
-      if ((prod.buyCount || 0) > 0) return [{ detailName: '', capacity: null, barcode: '', qty: prod.buyCount }];
+      if ((prod.buyCount || 0) > 0) return [{ detailName: '', capacity: null, barcode: '', memo: '', qty: prod.buyCount }];
       return [];
     }
 
-    function mutateBuyItemLocal(prod, detailName, capacity, barcode, mode, qtyVal) {
+    function mutateBuyItemLocal(prod, detailName, capacity, barcode, mode, qtyVal, memoVal = undefined) {
       if (!prod) return;
       const dName = String(detailName || '').trim();
       const cap = Number(capacity) > 0 ? Number(capacity) : null;
       const bc = String(barcode || '').trim();
+      const memoStr = memoVal !== undefined ? String(memoVal || '').trim() : undefined;
       const key = `${dName}__${cap || 0}`;
       let list = getBuyItemsForProd(prod).map(x => ({ ...x }));
 
       if (mode === 'add') {
         const addQ = Math.max(1, Math.floor(Number(qtyVal) || 1));
         const ex = list.find(x => `${String(x.detailName || '').trim()}__${Number(x.capacity) || 0}` === key);
-        if (ex) { ex.qty += addQ; if (!ex.barcode && bc) ex.barcode = bc; }
-        else list.push({ detailName: dName, capacity: cap, barcode: bc, qty: addQ });
+        if (ex) {
+          ex.qty += addQ;
+          if (!ex.barcode && bc) ex.barcode = bc;
+          if (memoStr) ex.memo = memoStr;
+        } else {
+          list.push({ detailName: dName, capacity: cap, barcode: bc, memo: memoStr || '', qty: addQ });
+        }
       } else if (mode === 'remove' || (mode === 'set' && qtyVal <= 0)) {
         list = list.filter(x => `${String(x.detailName || '').trim()}__${Number(x.capacity) || 0}` !== key);
+      } else if (mode === 'memo') {
+        list = list.map(x => (`${String(x.detailName || '').trim()}__${Number(x.capacity) || 0}` === key) ? { ...x, memo: memoStr || '' } : x);
       } else if (mode === 'set') {
         const nextQ = Math.max(1, Math.floor(Number(qtyVal) || 1));
         const ex = list.find(x => `${String(x.detailName || '').trim()}__${Number(x.capacity) || 0}` === key);
-        if (ex) ex.qty = nextQ;
-        else list.push({ detailName: dName, capacity: cap, barcode: bc, qty: nextQ });
+        if (ex) {
+          ex.qty = nextQ;
+          if (memoStr !== undefined) ex.memo = memoStr;
+        } else {
+          list.push({ detailName: dName, capacity: cap, barcode: bc, memo: memoStr || '', qty: nextQ });
+        }
       } else if (mode === 'consume') {
         let rem = Math.max(0, Math.floor(Number(qtyVal) || 0));
         const order = list.map((it, idx) => {
@@ -2022,7 +2037,9 @@
         }
 
         const locsSet = Array.from(new Set(g.lots.map(l => l.locName || '未収納')));
-        const locLineHtml = `<div style="margin-top:3px; font-size:11px; color:var(--purple); font-weight:600;">場所：${esc(locsSet.join(' / '))}</div>`;
+        const memosSet = Array.from(new Set(g.lots.map(l => l.memo).filter(Boolean)));
+        const locLineHtml = `<div style="margin-top:3px; font-size:11px; color:var(--purple); font-weight:600;">場所：${esc(locsSet.join(' / '))}</div>`
+          + (memosSet.length ? `<div style="margin-top:2px; font-size:11px; color:#555;">備考：${esc(memosSet.join(' / '))}</div>` : '');
 
         return `
           <div class="detail-row" data-action="open-group-level3" data-prod-id="${esc(p.prodId)}" data-group-idx="${idx}" data-bc-filter="${isStrictlyFiltered ? esc(filterCode) : ''}">
@@ -2074,8 +2091,9 @@
           <div class="card-meta" style="margin-bottom:8px;">${metaLines.map(esc).join('<br>')}</div>
           ${progressHtml}
           <div class="actions" style="flex-wrap:wrap;">
-            <button class="btn btn-secondary" data-action="open-restock" data-prod-id="${esc(p.prodId)}">＋ ${p.isSupply ? '追加' : '補充'}</button>
-            ${!p.isSupply ? `<button class="btn btn-secondary" data-action="open-add-buy-sheet" data-prod-id="${esc(p.prodId)}">買物リストへ</button>` : ''}
+            <button type="button" class="btn btn-secondary" data-action="open-restock" data-prod-id="${esc(p.prodId)}">＋ ${p.isSupply ? '追加' : '補充'}</button>
+            ${!p.isSupply ? `<button type="button" class="btn btn-secondary" data-action="open-add-buy-sheet" data-prod-id="${esc(p.prodId)}">買物リストへ</button>` : ''}
+            <button type="button" class="btn btn-secondary" data-action="open-prod-qr-sheet" data-prod-id="${esc(p.prodId)}">QR発行・確認</button>
             ${quickActionBtn}
           </div>
         </div>
@@ -2116,15 +2134,17 @@
               <span style="font-size:11px; color:var(--muted);">ID: #${esc(l.lotId)}</span>
             </div>
             <div class="kv-grid">
-              ${!p.isSupply ? `<div class="kv-k">詳細名称</div><div class="kv-v">${esc(l.detailName || p.name)}</div>` : ''}
+              <div class="kv-k">詳細名称</div><div class="kv-v">${esc(l.detailName || p.name)}</div>
               ${!p.isSupply ? `<div class="kv-k">容量</div><div class="kv-v">${l.capacity}${esc(p.unit)}</div>` : ''}
               ${!p.isSupply ? `<div class="kv-k">購入価格</div><div class="kv-v">${priceStr}</div>` : ''}
               <div class="kv-k">購入・登録日</div><div class="kv-v">${esc(l.buyDateStr)}</div>
               <div class="kv-k">保管場所</div><div class="kv-v">${esc(l.locName || '未収納')}</div>
               ${p.isFood ? `<div class="kv-k">賞味期限</div><div class="kv-v">${l.expiryDate ? formatExpiryShort(l.expiryDate) : (p.noExpiry ? 'なし' : '未設定')}</div>` : ''}
+              ${l.barcode ? `<div class="kv-k">バーコード/QR</div><div class="kv-v" style="word-break:break-all;">${esc(l.barcode)}</div>` : ''}
+              ${l.memo ? `<div class="kv-k">明細備考</div><div class="kv-v">${esc(l.memo)}</div>` : ''}
             </div>
             <div class="actions">
-              <button class="btn btn-secondary btn-sm" style="flex:1;" data-action="open-lot-detail" data-prod-id="${esc(p.prodId)}" data-lot-id="${esc(l.lotId)}">詳細編集・移動・削除</button>
+              <button type="button" class="btn btn-secondary btn-sm" style="flex:1;" data-action="open-lot-detail" data-prod-id="${esc(p.prodId)}" data-lot-id="${esc(l.lotId)}">詳細編集・移動・削除</button>
               ${actionBtn}
             </div>
           </div>
@@ -2186,7 +2206,7 @@
             <label>自由入力で詳細名を指定（任意・上を選ぶと自動入力）</label>
             <input type="text" id="addBuyDetailInput" placeholder="例：マ・マー 400g（空欄でもOK）">
           </div>
-          <div class="grid-2">
+          <div class="grid-2" style="margin-bottom:10px;">
             <div class="form-group" style="margin-bottom:0;">
               <label>容量（${esc(prod.unit)}・任意）</label>
               <input type="number" id="addBuyCapInput" class="auto-select-num" placeholder="例: 500" min="1" step="any" inputmode="decimal">
@@ -2199,6 +2219,10 @@
                 <button type="button" class="step-btn" data-action="step" data-target="addBuyQtyVal" data-delta="1">＋</button>
               </div>
             </div>
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label>買い物メモ（任意・特売条件や購入店舗など）</label>
+            <input type="text" id="addBuyMemoInput" placeholder="例：〇〇ドラッグが安い / 200円以下なら買う">
           </div>
         </div>
         <button type="button" class="btn btn-primary btn-full" data-action="submit-add-buy-item" data-prod-id="${esc(prod.prodId)}">買い物リストに追加する</button>
@@ -2253,12 +2277,16 @@
                   <span class="badge ${p.isFood ? 'badge-food' : 'badge-cat'}">${esc(p.itemType)}</span>
                   <span class="badge badge-low">買う個数：${item.qty}個</span>
                 </div>
-                <button type="button" class="edit-icon-btn" data-action="remove-buy-item" data-prod-id="${esc(p.prodId)}" data-detail-name="${esc(item.detailName)}" data-cap="${item.capacity || ''}">削除</button>
+                <div style="display:flex; gap:6px;">
+                  <button type="button" class="edit-icon-btn" data-action="open-buy-memo-sheet" data-prod-id="${esc(p.prodId)}" data-detail-name="${esc(item.detailName)}" data-cap="${item.capacity || ''}" data-memo="${esc(item.memo || '')}">メモ</button>
+                  <button type="button" class="edit-icon-btn" data-action="remove-buy-item" data-prod-id="${esc(p.prodId)}" data-detail-name="${esc(item.detailName)}" data-cap="${item.capacity || ''}">削除</button>
+                </div>
               </div>
               <h2 class="card-title" style="margin-bottom:2px;">${esc(p.name)}</h2>
               ${detailTitle}
-              <div class="card-meta" style="margin-top:4px;">現在の未開封在庫：${p.unopenedCount}個${p.memo ? `<br>メモ：${esc(p.memo)}` : ''}${formatMinPricePill(p)}</div>
-              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; background:rgba(255,255,255,0.75); padding:8px 10px; border-radius:10px;">
+              ${item.memo ? `<div style="margin-top:6px; padding:6px 10px; background:rgba(255,255,255,0.85); border-left:3px solid var(--primary); border-radius:6px; font-size:12px; font-weight:600; color:#2c2c2e;">買物メモ：${esc(item.memo)}</div>` : ''}
+              <div class="card-meta" style="margin-top:4px;">現在の未開封在庫：${p.unopenedCount}個${p.memo ? `<br>商品メモ：${esc(p.memo)}` : ''}${formatMinPricePill(p)}</div>
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; background:rgba(255,255,255,0.75); padding:8px 10px; border-radius:10px;">
                 <span style="font-size:12px; font-weight:700; color:#3a3a3c;">購入予定数</span>
                 <div class="stepper">
                   <button type="button" class="step-btn" data-action="step-buy-item" data-prod-id="${esc(p.prodId)}" data-detail-name="${esc(item.detailName)}" data-cap="${item.capacity || ''}" data-barcode="${esc(item.barcode || '')}" data-delta="-1">－</button>
@@ -2585,7 +2613,7 @@
             </div>
             <div style="font-size:14px; font-weight:700; margin-bottom:2px;">${esc(l.detailName || prod.name)}</div>
             <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
-              ${prod.isSupply ? '' : `${l.capacity}${esc(prod.unit)} ｜ `}${esc(l.locName || loc.fullName)}${l.expiryDate ? ` ｜ 期限 ${formatExpiryShort(l.expiryDate)}` : ''}
+              ${prod.isSupply ? '' : `${l.capacity}${esc(prod.unit)} ｜ `}${esc(l.locName || loc.fullName)}${l.expiryDate ? ` ｜ 期限 ${formatExpiryShort(l.expiryDate)}` : ''}${l.memo ? `<br>備考：${esc(l.memo)}` : ''}
             </div>
             <div class="actions" style="flex-wrap:wrap;">
               ${!prod.isSupply && !isOpened ? `<button type="button" class="btn btn-primary btn-sm" style="flex:1;" data-action="exec-open-lot" data-prod-id="${esc(prod.prodId)}" data-lot-id="${esc(l.lotId)}">開封</button>` : ''}
@@ -2978,7 +3006,7 @@
           <h2 class="card-title">${esc(loc.name)}</h2>
           <div class="actions" style="margin-top:10px; flex-wrap:wrap;">
             <button class="btn btn-success btn-sm" style="flex:1;" data-action="scan-buy-into-loc" data-loc-id="${esc(loc.locId)}">この場所へスキャン登録</button>
-            <button class="btn btn-primary btn-sm" style="flex:1;" data-action="scan-use-from-loc" data-loc-id="${esc(loc.locId)}">ここから在庫操作スキャン</button>
+            <button class="btn btn-primary btn-sm" style="flex:1;" data-action="scan-use-from-loc" data-loc-id="${esc(loc.locId)}">ここから更新スキャン</button>
           </div>
           <div class="actions" style="margin-top:6px;">
             <button class="btn btn-secondary btn-sm" style="flex:1;" data-action="copy-url" data-url="${esc(qrUrl)}" data-msg="QR用URLをコピーしました">QR URLコピー</button>
@@ -3079,13 +3107,14 @@
     }
 
     function updateScanModeUI() {
+      if (store.scanMode !== 'buy' && store.scanMode !== 'update') store.scanMode = 'update';
       document.querySelectorAll('#viewScan .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === store.scanMode));
       const guide = document.getElementById('scanGuide');
       const ctxBox = document.getElementById('scanContextBox');
       const ctxLabel = document.getElementById('scanContextLabel');
 
       if (store.scanMode === 'buy') {
-        guide.textContent = '商品のバーコードを読むと補充・新規登録が開きます。棚・箱のQRを読むと中身一覧を表示します。';
+        guide.textContent = '商品のバーコード・独自QRを読むと補充・新規登録が開きます。棚・箱QRを読むと中身一覧を表示します。';
         const buyLoc = store.data.locations.find(l => l.locId === store.scanBuyLocId);
         const buyProd = store.data.products.find(p => p.prodId === store.scanTargetProdId);
         const parts = [];
@@ -3093,13 +3122,8 @@
         if (buyLoc) parts.push(`登録先：${buyLoc.fullName}`);
         ctxBox.classList.toggle('hidden', parts.length === 0);
         if (parts.length) ctxLabel.textContent = parts.join(' ｜ ');
-      } else if (store.scanMode === 'manage') {
-        guide.textContent = '既存在庫をスキャンすると同じ表示名の在庫一覧（保管場所付き）が開き、開封・QR移動・廃棄・消費ができます。';
-        const loc = store.data.locations.find(l => l.locId === store.scanUseLocId);
-        ctxBox.classList.toggle('hidden', !loc);
-        if (loc) ctxLabel.textContent = `場所絞り込み：${loc.fullName}`;
       } else {
-        guide.textContent = '空になった商品・1回で使い切った商品のバーコードを読むと、すぐに廃棄・消費処理ができます。';
+        guide.textContent = '既存在庫のバーコード・独自QRを読むと、開封・廃棄/消費・QR移動・詳細編集を1画面で行えます。';
         const loc = store.data.locations.find(l => l.locId === store.scanUseLocId);
         ctxBox.classList.toggle('hidden', !loc);
         if (loc) ctxLabel.textContent = `場所絞り込み：${loc.fullName}`;
@@ -3140,18 +3164,7 @@
         return;
       }
 
-      const targetIds = new Set([loc.locId]);
-      let added = true;
-      while (added) {
-        added = false;
-        store.data.locations.forEach(l => {
-          if (l.parentId && targetIds.has(l.parentId) && !targetIds.has(l.locId)) {
-            targetIds.add(l.locId);
-            added = true;
-          }
-        });
-      }
-
+      const targetIds = getDescendantLocIds(loc.locId);
       const items = [];
       store.data.products.forEach(p => {
         getActiveLots(p).forEach(l => {
@@ -3207,52 +3220,12 @@
         return;
       }
 
-      // 中身一覧は表示名（登録名称）ごとにグループ化し、タップで内訳を表示
-      const groupMap = new Map();
-      items.forEach(({ prod, lot, isOpened }) => {
-        const key = prod.prodId;
-        if (!groupMap.has(key)) {
-          groupMap.set(key, { prod, lots: [], openCount: 0, locs: new Set() });
-        }
-        const g = groupMap.get(key);
-        g.lots.push(lot);
-        if (isOpened) g.openCount += 1;
-        if (lot.locName) g.locs.add(lot.locName);
-      });
-      const grouped = Array.from(groupMap.values()).sort((a, b) => a.prod.name.localeCompare(b.prod.name, 'ja'));
-
-      const listHtml = grouped.length ? `
-        <div class="tile-list">
-          ${grouped.map(g => {
-            const bgCls = `type-bg-${esc(g.prod.itemType)}`;
-            const subParts = [];
-            if (!g.prod.isSupply) {
-              const caps = Array.from(new Set(g.lots.map(l => `${l.capacity}${g.prod.unit}`)));
-              if (caps.length) subParts.push(caps.join(' / '));
-            }
-            if (loc.type === '部屋' && g.locs.size) subParts.push(Array.from(g.locs).join('・'));
-            return `
-              <div class="tile-row ${bgCls}" data-action="open-loc-prod-breakdown" data-loc-id="${esc(loc.locId)}" data-prod-id="${esc(g.prod.prodId)}" data-desc="1">
-                <div style="flex:1; min-width:0;">
-                  <div class="tile-name">${esc(g.prod.name)}</div>
-                  ${subParts.length ? `<div style="font-size:11px; color:var(--muted); margin-top:2px;">${esc(subParts.join(' ｜ '))}</div>` : ''}
-                </div>
-                <div class="tile-cols">
-                  <span class="tile-qty">計 ${g.lots.length}個</span>
-                  ${g.openCount ? `<span class="tile-flag opened">開封${g.openCount > 1 ? g.openCount : '中'}</span>` : ''}
-                  <span class="chevron">›</span>
-                </div>
-              </div>
-            `;
-          }).join('')}
-        </div>
-      ` : '<div class="card"><div class="empty-state" style="padding:24px 10px;">この場所に収納されている在庫はありません</div></div>';
+      const listHtml = buildSubtreeItemsGroupedHtml(loc, items, loc.type !== '箱');
 
       const actionBtnsHtml = isStorage ? `
         <div style="display:flex; flex-direction:column; gap:8px; margin-top:10px;">
-          <button type="button" class="btn btn-success" data-action="set-buy-loc-and-scan" data-loc-id="${esc(loc.locId)}">この場所を登録先にセットして続けてスキャン</button>
-          <button type="button" class="btn btn-primary" data-action="set-use-loc-and-scan" data-loc-id="${esc(loc.locId)}">この場所の在庫を操作スキャン（開封・移動）</button>
-          <button type="button" class="btn btn-danger-soft" data-action="set-dispose-loc-and-scan" data-loc-id="${esc(loc.locId)}">この場所の在庫をスキャン廃棄・消費</button>
+          <button type="button" class="btn btn-success" data-action="set-buy-loc-and-scan" data-loc-id="${esc(loc.locId)}">この場所へ追加スキャン（登録・補充）</button>
+          <button type="button" class="btn btn-primary" data-action="set-use-loc-and-scan" data-loc-id="${esc(loc.locId)}">この場所の在庫を更新スキャン（開封・消費・移動）</button>
           <button type="button" class="btn btn-secondary" data-action="jump-loc-from-scan" data-loc-id="${esc(loc.locId)}">保管場所ページで管理する</button>
         </div>
       ` : `
@@ -3275,11 +3248,11 @@
         <div style="font-size:13px; font-weight:700; color:var(--muted); margin:4px 0 8px 4px;">
           収納されている物一覧（表示名ごと・タップで内訳）
         </div>
-        ${listHtml}
+        ${items.length ? listHtml : '<div class="card"><div class="empty-state" style="padding:24px 10px;">この場所に収納されている在庫はありません</div></div>'}
       `;
     }
 
-    // 既存在庫の操作シート（スキャンしたバーコードに一致する詳細のみへ自動絞り込み＋全表示切替）
+    // 既存在庫の「更新」シート（開封・廃棄/消費・QR移動・詳細フル編集を1画面に集約、バーコード一致絞り込み対応）
     function openManageProductSheet(prod, scannedCode = '', showAll = false) {
       const bcInfo = (prod.barcodeInfos || []).find(b => b.code === scannedCode) || null;
       const isBcMatch = (l) => doesLotMatchBarcode(prod, l, scannedCode);
@@ -3329,13 +3302,13 @@
             </div>
             <div style="font-size:14px; font-weight:700; margin-bottom:2px;">${esc(l.detailName || prod.name)}</div>
             <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
-              ${prod.isSupply ? '' : `${l.capacity}${esc(prod.unit)}`}${l.expiryDate ? ` ｜ 期限 ${formatExpiryShort(l.expiryDate)}` : ''}${l.price ? ` ｜ ¥${l.price.toLocaleString()}` : ''}
+              ${prod.isSupply ? '' : `${l.capacity}${esc(prod.unit)}`}${l.expiryDate ? ` ｜ 期限 ${formatExpiryShort(l.expiryDate)}` : ''}${l.price ? ` ｜ ¥${l.price.toLocaleString()}` : ''}${l.memo ? `<br>備考：${esc(l.memo)}` : ''}
             </div>
             <div class="actions" style="flex-wrap:wrap;">
               ${!prod.isSupply && !isOpened ? `<button type="button" class="btn btn-primary btn-sm" style="flex:1;" data-action="exec-open-lot" data-prod-id="${esc(prod.prodId)}" data-lot-id="${esc(l.lotId)}">開封</button>` : ''}
-              <button type="button" class="btn btn-success btn-sm" style="flex:1;" data-action="qr-move-lot" data-prod-id="${esc(prod.prodId)}" data-lot-id="${esc(l.lotId)}">QR移動</button>
               <button type="button" class="btn btn-danger-soft btn-sm" style="flex:1;" data-action="dispose-lot" data-prod-id="${esc(prod.prodId)}" data-lot-id="${esc(l.lotId)}" data-lot-status="${esc(l.status)}">廃棄・消費</button>
-              <button type="button" class="btn btn-secondary btn-sm" style="flex:0.7;" data-action="open-lot-detail" data-prod-id="${esc(prod.prodId)}" data-lot-id="${esc(l.lotId)}">編集</button>
+              <button type="button" class="btn btn-success btn-sm" style="flex:1;" data-action="qr-move-lot" data-prod-id="${esc(prod.prodId)}" data-lot-id="${esc(l.lotId)}">QR移動</button>
+              <button type="button" class="btn btn-secondary btn-sm" style="flex:0.8;" data-action="open-lot-detail" data-prod-id="${esc(prod.prodId)}" data-lot-id="${esc(l.lotId)}">詳細編集</button>
             </div>
           </div>
         `;
@@ -3344,7 +3317,7 @@
       const bulkMoveBtn = shownLots.length === 1
         ? `<button type="button" class="btn btn-success btn-full" style="margin-top:0; margin-bottom:8px;" data-action="qr-move-lot" data-prod-id="${esc(prod.prodId)}" data-lot-id="${esc(shownLots[0].lotId)}">保存場所QRをスキャンして移動</button>`
         : (shownLots.length > 1
-          ? `<button type="button" class="btn btn-success btn-full" style="margin-top:0; margin-bottom:8px;" data-action="qr-move-shown-lots" data-prod-id="${esc(prod.prodId)}" data-lot-ids="${esc(shownLots.map(l => l.lotId).join(','))}">表示中の${shownLots.length}個をまとめてQRスキャン移動</button>`
+          ? `<button type="button" class="btn btn-success btn-full" style="margin-top:0; margin-bottom:8px;" data-action="qr-move-shown-lots" data-prod-id="${esc(prod.prodId)}" data-lot-ids="${esc(shownLots.map(l => l.lotId).join(','))}">表示中の${shownLots.length}個をまとめてQR移動</button>`
           : '');
 
       const bodyListHtml = shownLots.length
@@ -3355,88 +3328,11 @@
         : '<div class="empty-state" style="padding:20px 10px;">現在手元にある在庫はありません</div>';
 
       const subDetail = bcInfo && bcInfo.detailName ? `${bcInfo.detailName}｜` : '';
-      openSheet(`「${prod.name}」の在庫操作`, `${subDetail}[${prod.itemType}] 表示 ${shownLots.length}個（全${totalAllCount}個）`, `
+      openSheet(`「${prod.name}」の更新`, `${subDetail}[${prod.itemType}] 表示 ${shownLots.length}個（全${totalAllCount}個）`, `
         <div class="sheet-type-box type-bg-${esc(prod.itemType)}" style="margin-bottom:10px;">
           ${filterBarHtml}
           ${bulkMoveBtn}
           <button type="button" class="btn btn-secondary btn-full" style="margin-top:0; margin-bottom:10px;" data-action="open-prod-from-sheet" data-prod-id="${esc(prod.prodId)}" data-bc-code="${esc(scannedCode)}">この商品の詳細ページを開く</button>
-          <div style="max-height:48vh; overflow-y:auto;">
-            ${bodyListHtml}
-          </div>
-        </div>
-      `);
-    }
-
-    // バーコード検索＆廃棄・消費選択シート（スキャン一致の詳細のみへ自動絞り込み＋全表示切替）
-    function openDisposeSelectSheet(prod, scannedCode = '', showAll = false) {
-      const bcInfo = (prod.barcodeInfos || []).find(b => b.code === scannedCode) || null;
-      const isBcMatch = (l) => doesLotMatchBarcode(prod, l, scannedCode);
-      const isLocMatch = (l) => Boolean(store.scanUseLocId && l.locId === store.scanUseLocId);
-
-      const sortLots = (arr) => [...arr].sort((a, b) => {
-        const sA = (isBcMatch(a) ? 2 : 0) + (isLocMatch(a) ? 1 : 0);
-        const sB = (isBcMatch(b) ? 2 : 0) + (isLocMatch(b) ? 1 : 0);
-        if (sA !== sB) return sB - sA;
-        if (a.expiryDate && b.expiryDate) return a.expiryDate.localeCompare(b.expiryDate);
-        return 0;
-      });
-
-      const allActive = sortLots(getActiveLots(prod));
-      const allUnopened = sortLots(prod.unopenedLots);
-      const totalAllCount = allActive.length + allUnopened.length;
-
-      const matchedActive = scannedCode ? allActive.filter(isBcMatch) : [];
-      const matchedUnopened = scannedCode ? allUnopened.filter(isBcMatch) : [];
-      const matchedTotal = matchedActive.length + matchedUnopened.length;
-
-      const isFiltered = Boolean(scannedCode && !showAll && matchedTotal > 0 && matchedTotal < totalAllCount);
-      const activeList = isFiltered ? matchedActive : allActive;
-      const unopenedList = isFiltered ? matchedUnopened : allUnopened;
-      const shownLots = [...activeList, ...unopenedList];
-
-      const filterBarHtml = scannedCode ? (
-        isFiltered
-          ? `<div class="filter-banner"><span>バーコード一致の詳細のみ表示（${matchedTotal}/${totalAllCount}個）</span><button type="button" class="btn btn-secondary btn-sm" style="min-height:28px;" data-action="expand-dispose-all" data-prod-id="${esc(prod.prodId)}" data-code="${esc(scannedCode)}">全${totalAllCount}個表示</button></div>`
-          : (matchedTotal > 0 && matchedTotal < totalAllCount
-            ? `<div class="filter-banner"><span>同じ表示名の全在庫を表示中（全${totalAllCount}個）</span><button type="button" class="btn btn-secondary btn-sm" style="min-height:28px;" data-action="narrow-dispose-bc" data-prod-id="${esc(prod.prodId)}" data-code="${esc(scannedCode)}">一致のみ(${matchedTotal})</button></div>`
-            : '')
-      ) : '';
-
-      const renderLotCard = (l) => {
-        const isOpened = l.status === '開封中';
-        const matchedBc = isBcMatch(l);
-        const btnLabel = prod.isSupply ? '廃棄・消費する' : (isOpened ? '使い切った（廃棄・消費）' : '未開封を廃棄・消費');
-        return `
-          <div class="lot-detail-card" style="margin-bottom:8px;">
-            <div class="card-header" style="margin-bottom:4px;">
-              <div class="badges">
-                ${prod.isSupply ? '<span class="badge badge-loc">備品</span>' : `<span class="badge ${isOpened ? 'badge-ext' : 'badge-stock'}">${esc(l.status)}</span>`}
-                <span class="badge badge-loc">${esc(l.locName || '未収納')}</span>
-                ${matchedBc ? '<span class="badge badge-food">スキャン一致</span>' : ''}
-              </div>
-              <span style="font-size:11px; color:var(--muted);">#${esc(l.lotId)}</span>
-            </div>
-            <div style="font-size:14px; font-weight:700; margin-bottom:2px;">${esc(l.detailName || prod.name)}</div>
-            <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
-              ${prod.isSupply ? '' : `${l.capacity}${esc(prod.unit)}`}${l.expiryDate ? ` ｜ 期限 ${formatExpiryShort(l.expiryDate)}` : ''}
-            </div>
-            <button type="button" class="btn btn-danger-soft btn-full" style="margin-top:0; min-height:38px;" data-action="dispose-lot" data-prod-id="${esc(prod.prodId)}" data-lot-id="${esc(l.lotId)}" data-lot-status="${esc(l.status)}">${btnLabel}</button>
-          </div>
-        `;
-      };
-
-      const bodyListHtml = shownLots.length
-        ? (
-            (activeList.length ? `<div style="font-size:12px; font-weight:700; color:#1f8b3c; margin:6px 0;">開封中の在庫 (${activeList.length}個)</div>` + activeList.map(renderLotCard).join('') : '')
-            + (unopenedList.length ? `<div style="font-size:12px; font-weight:700; color:var(--muted); margin:10px 0 6px;">${prod.isSupply ? '保管中の備品' : '未開封の在庫'} (${unopenedList.length}個)</div>` + unopenedList.map(renderLotCard).join('') : '')
-          )
-        : '<div class="empty-state" style="padding:20px 10px;">現在手元にある在庫はありません</div>';
-
-      const subDetail = bcInfo && bcInfo.detailName ? `${bcInfo.detailName}｜` : '';
-      openSheet(`「${prod.name}」の廃棄・消費`, `${subDetail}[${prod.itemType}] 表示 ${shownLots.length}個（全${totalAllCount}個）`, `
-        <div class="sheet-type-box type-bg-${esc(prod.itemType)}" style="margin-bottom:10px;">
-          ${filterBarHtml}
-          <button type="button" class="btn btn-secondary btn-full" style="margin-top:0; margin-bottom:10px;" data-action="open-prod-from-sheet" data-prod-id="${esc(prod.prodId)}" data-bc-code="${esc(scannedCode)}">この商品の詳細ページを開く（保管場所・価格を確認）</button>
           <div style="max-height:48vh; overflow-y:auto;">
             ${bodyListHtml}
           </div>
@@ -3455,7 +3351,7 @@
       const locId = parseLocationIdFromText(text);
       if (locId && store.data.locations.some(l => l.locId === locId)) {
         const loc = store.data.locations.find(l => l.locId === locId);
-        if ((store.scanMode === 'manage' || store.scanMode === 'dispose') && loc.type !== '部屋') {
+        if (store.scanMode === 'update' && loc.type !== '部屋') {
           store.scanUseLocId = locId;
           updateScanModeUI();
         } else if (store.scanMode === 'buy' && loc.type !== '部屋') {
@@ -3472,15 +3368,9 @@
         ? store.data.products.find(p => p.prodId === text.slice(5).trim())
         : store.data.products.find(p => (p.barcodes || []).includes(text) || [...getActiveLots(p), ...p.unopenedLots].some(l => l.barcode === text));
 
-      if (store.scanMode === 'manage') {
-        if (!prod) { showToast('未登録の商品バーコードです'); return; }
-        openManageProductSheet(prod, text);
-        return;
-      }
-
-      if (store.scanMode === 'dispose') {
-        if (!prod) { showToast('未登録の商品バーコードです'); return; }
-        openDisposeSelectSheet(prod, text);
+      if (store.scanMode === 'update') {
+        if (!prod) { showToast('未登録の商品バーコード・QRです'); return; }
+        openManageProductSheet(prod, text.startsWith('PROD:') ? '' : text);
         return;
       }
 
@@ -3557,10 +3447,19 @@
                 <button type="button" class="step-btn" data-action="step" data-target="mQty" data-delta="1">＋</button>
               </div>
             </div>
-            <div class="form-group" style="margin-bottom:0;">
+            <div class="form-group">
+              <label>詳細名称（任意・種類やサイズの区別用）</label>
+              <input type="hidden" id="mBarcode" value="${esc(scannedBarcode)}">
+              <input type="text" id="mDetailName" value="${esc(overrideDetailName)}" placeholder="空欄なら登録名称">
+            </div>
+            <div class="form-group">
               <label>保管場所（部屋 → 棚 → 箱 / QRスキャン）</label>
               ${buildLocPickerHtml('mLoc', defaultLocId, true)}
               ${existingLocsHtml}
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label>明細の備考（任意）</label>
+              <input type="text" id="mLotMemo" placeholder="例：仕様・購入店舗・状態など">
             </div>
           </div>
           <button type="button" class="btn btn-success btn-full" data-action="submit-restock" data-prod-id="${esc(prod.prodId)}" data-prod-name="${esc(prod.name)}" data-from-buy="0">備品を追加する</button>
@@ -3618,6 +3517,10 @@
             <label>保管場所（部屋 → 棚 → 箱 / QRスキャン）</label>
             ${buildLocPickerHtml('mLoc', defaultLocId, true)}
             ${existingLocsHtml}
+          </div>
+          <div class="form-group">
+            <label>明細の備考（任意）</label>
+            <input type="text" id="mLotMemo" placeholder="例：特売品・購入店舗・使い分けメモなど">
           </div>
           <label style="display:flex; align-items:center; gap:8px; font-size:14px; margin:12px 0 8px;">
             <input type="checkbox" id="mOpenNow" style="width:18px; height:18px;">
@@ -3977,6 +3880,10 @@
             <label>保管場所（部屋 → 棚 → 箱 / QRスキャン）</label>
             ${buildLocPickerHtml('bindLoc', defaultLocId, true)}
           </div>
+          <div class="form-group">
+            <label>明細の備考（任意）</label>
+            <input type="text" id="bindLotMemo" placeholder="例：特売品・購入店舗・仕様など">
+          </div>
           <label id="bindOpenNowWrap" style="display:flex; align-items:center; gap:8px; font-size:14px; margin:12px 0 8px;">
             <input type="checkbox" id="bindOpenNow" style="width:18px; height:18px;">
             <span id="bindOpenNowLabel">1個目をすぐに「開封中」にする（計測除外）</span>
@@ -4067,8 +3974,12 @@
             ${buildLocPickerHtml('npLoc', defaultLocId, true)}
           </div>
           <div class="form-group">
-            <label>メモ（任意）</label>
-            <input type="text" id="npMemo" value="${esc(extInfo.memo || '')}" placeholder="例：特売で買った、電池サイズなど">
+            <label>明細の備考（任意・今回登録する在庫の備考）</label>
+            <input type="text" id="npLotMemo" placeholder="例：購入店舗・状態・仕様メモなど">
+          </div>
+          <div class="form-group">
+            <label>商品メモ（任意・表示名共通のメモ）</label>
+            <input type="text" id="npMemo" value="${esc(extInfo.memo || '')}" placeholder="例：定番メーカー、電池サイズなど">
           </div>
 
           <label id="npOpenNowWrap" style="display:flex; align-items:center; gap:8px; font-size:14px; margin:12px 0 8px;">
@@ -4257,21 +4168,124 @@
       });
     }
 
-    // 1個単位の在庫詳細編集シート
-    function openLotDetailEditSheet(prod, lot) {
-      openSheet('在庫の詳細編集・移動・削除', `${prod.name}（#${lot.lotId}・${lot.status}）`, `
+    // 買い物リストアイテムのメモ編集シート
+    function openBuyMemoSheet(prod, detailName, cap, currentMemo) {
+      openSheet('買い物メモを編集', `${prod.name}${detailName && detailName !== prod.name ? `（${detailName}）` : ''}`, `
         <div class="sheet-type-box type-bg-${esc(prod.itemType)}">
-          ${!prod.isSupply ? `
-            <div class="form-group">
-              <label>詳細名称</label>
-              <input type="text" id="elDetailName" value="${esc(lot.detailName || '')}" placeholder="空欄なら登録名称">
+          <div class="form-group" style="margin-bottom:0;">
+            <label>買い物メモ（特売条件・店舗・サイズ指定など）</label>
+            <input type="text" id="editBuyMemoInput" value="${esc(currentMemo || '')}" placeholder="空欄でメモを削除">
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary btn-full" data-action="submit-buy-memo" data-prod-id="${esc(prod.prodId)}" data-detail-name="${esc(detailName || '')}" data-cap="${cap || ''}">メモを保存する</button>
+      `);
+      setTimeout(() => document.getElementById('editBuyMemoInput')?.focus(), 80);
+    }
+
+    // 商品・明細の独自QRコード発行＆確認シート（バーコードのない商品向け）
+    function openProdQrSheet(prod) {
+      if (!prod) return;
+      const prodQr = `PROD:${prod.prodId}`;
+      const bcs = prod.barcodeInfos || [];
+      const customQrs = bcs.filter(b => b.code.startsWith('ITEM:'));
+      const janCodes = bcs.filter(b => !b.code.startsWith('ITEM:'));
+
+      const renderCodeRow = (b, badgeLabel) => `
+        <div class="list-row">
+          <div class="list-row-info">
+            <div class="list-row-name" style="font-size:13px; word-break:break-all;">
+              <span class="badge badge-cat" style="margin-right:4px;">${badgeLabel}</span>${esc(b.code)}
+            </div>
+            <div class="list-row-sub">${esc(b.detailName || prod.name)}${(!prod.isSupply && b.capacity) ? `（${b.capacity}${esc(prod.unit)}）` : ''}</div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="copy-url" data-url="${esc(b.code)}" data-msg="QRコードをコピーしました">コピー</button>
+        </div>
+      `;
+
+      openSheet('QRコード発行・確認', `表示名：${prod.name}`, `
+        <div class="sheet-type-box type-bg-${esc(prod.itemType)}">
+          <div style="background:rgba(255,255,255,0.85); border-radius:12px; padding:10px 12px; margin-bottom:12px;">
+            <div style="font-size:12px; font-weight:700; color:var(--muted); margin-bottom:4px;">表示名QR（共通・商品全体）</div>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+              <strong style="font-size:15px;">${esc(prodQr)}</strong>
+              <button type="button" class="btn btn-secondary btn-sm" data-action="copy-url" data-url="${esc(prodQr)}" data-msg="表示名QRをコピーしました">コピー</button>
+            </div>
+          </div>
+
+          <div style="background:rgba(255,255,255,0.85); border-radius:12px; padding:10px 12px; margin-bottom:12px;">
+            <div style="font-size:12px; font-weight:700; color:var(--muted); margin-bottom:6px;">バーコードのない明細向けに独自QRを発行</div>
+            <div class="form-group" style="margin-bottom:8px;">
+              <label>詳細名称（任意）</label>
+              <input type="text" id="qrIssueDetailName" placeholder="例：小袋 / 詰替用 / アルミなど">
+            </div>
+            ${!prod.isSupply ? `
+              <div class="form-group" style="margin-bottom:8px;">
+                <label>容量（${esc(prod.unit)}・任意）</label>
+                <input type="number" id="qrIssueCap" class="auto-select-num" value="${prod.lastCapacity || ''}" min="1" step="any" inputmode="decimal">
+              </div>
+            ` : ''}
+            <button type="button" class="btn btn-primary btn-full" style="margin-top:0;" data-action="issue-custom-qr" data-prod-id="${esc(prod.prodId)}">独自QRコードを発行して紐づける</button>
+          </div>
+
+          ${customQrs.length ? `
+            <div style="font-size:12px; font-weight:700; color:var(--muted); margin:8px 0 4px;">発行済みの独自QR (${customQrs.length})</div>
+            <div style="background:rgba(255,255,255,0.85); border-radius:12px; padding:2px 10px; margin-bottom:10px;">
+              ${customQrs.map(b => renderCodeRow(b, '独自QR')).join('')}
+            </div>
+          ` : ''}
+
+          ${janCodes.length ? `
+            <div style="font-size:12px; font-weight:700; color:var(--muted); margin:8px 0 4px;">登録済みバーコード (${janCodes.length})</div>
+            <div style="background:rgba(255,255,255,0.85); border-radius:12px; padding:2px 10px;">
+              ${janCodes.map(b => renderCodeRow(b, 'JAN')).join('')}
+            </div>
+          ` : ''}
+        </div>
+        <div class="card-meta" style="margin-top:8px; margin-bottom:0;">※発行した独自QRは、設定画面の「商品QR用CSV」にも自動で含まれます。</div>
+      `);
+    }
+
+    // どの画面からでも開ける「明細フル編集シート」（全項目編集・異なる表示名への変更・明細備考・独自QR発行）
+    function openLotDetailEditSheet(prod, lot) {
+      const buildProdOpts = (filterText = '', selectedPid = prod.prodId) => {
+        const qNorm = normalizeSearchText(filterText);
+        const list = store.data.products.filter(p => !qNorm || normalizeSearchText(`${p.name} ${p.itemType} ${p.category} ${p.memo}`).includes(qNorm));
+        if (!list.some(p => p.prodId === selectedPid)) {
+          const curP = findProductById(selectedPid);
+          if (curP) list.unshift(curP);
+        }
+        return list.map(p => `<option value="${esc(p.prodId)}" ${p.prodId === selectedPid ? 'selected' : ''}>[${esc(p.itemType)}] ${esc(p.name)}${p.isSupply ? '' : `（${esc(p.unit)}）`}</option>`).join('');
+      };
+
+      openSheet('明細の詳細編集・表示名変更', `${prod.name}（#${lot.lotId}・${lot.status}）`, `
+        <div id="elSheetBox" class="sheet-type-box type-bg-${esc(prod.itemType)}">
+          <div class="form-group" style="background:rgba(255,255,255,0.78); padding:10px; border-radius:12px;">
+            <label>所属する表示名（異なる表示名へ変更可能）</label>
+            <input type="text" id="elProdFilter" placeholder="表示名で絞り込み..." style="margin-bottom:6px; padding:9px 11px; font-size:14px;">
+            <select id="elNewProdSel">${buildProdOpts('', prod.prodId)}</select>
+          </div>
+
+          <div class="form-group">
+            <label>詳細名称（銘柄・サイズ等の区別用）</label>
+            <input type="text" id="elDetailName" value="${esc(lot.detailName || '')}" placeholder="空欄なら表示名">
+          </div>
+
+          <div id="elNonSupplyFields" class="${prod.isSupply ? 'hidden' : ''}">
+            <div class="grid-2">
+              <div class="form-group">
+                <label id="elCapLabel">容量（${esc(prod.unit)}）</label>
+                <input type="number" id="elCap" class="auto-select-num" value="${lot.capacity}" min="1" step="any" inputmode="decimal">
+              </div>
+              <div class="form-group">
+                <label>状態</label>
+                <select id="elStatus">
+                  <option value="未開封" ${lot.status !== '開封中' ? 'selected' : ''}>未開封</option>
+                  <option value="開封中" ${lot.status === '開封中' ? 'selected' : ''}>開封中</option>
+                </select>
+              </div>
             </div>
             <div class="form-group">
-              <label>容量（${esc(prod.unit)}）</label>
-              <input type="number" id="elCap" class="auto-select-num" value="${lot.capacity}" min="1" step="any" inputmode="decimal">
-            </div>
-            <div class="form-group">
-              <label>購入価格</label>
+              <label>購入価格（1個あたり）</label>
               <div class="price-tax-row">
                 <input type="number" id="elPrice" value="${lot.inputPrice || lot.price || ''}" placeholder="円" min="0" inputmode="numeric">
                 <select id="elTaxType">
@@ -4281,35 +4295,79 @@
               </div>
               <div id="elTaxHint" class="tax-hint"></div>
             </div>
-          ` : ''}
-          ${prod.isFood ? `
+          </div>
+
+          <div id="elFoodExpirySection" class="${prod.isFood ? '' : 'hidden'}">
             <label style="display:flex; align-items:center; gap:8px; font-size:13px; margin:0 0 10px; color:#8c4a00;">
               <input type="checkbox" id="elProdNoExpiry" ${prod.noExpiry ? 'checked' : ''} style="width:18px; height:18px;">
-              <span>「${esc(prod.name)}」を賞味期限なし（期限ページ対象外）にする</span>
+              <span id="elNoExpiryLabel">「${esc(prod.name)}」を賞味期限なし（期限ページ対象外）にする</span>
             </label>
             <div id="elExpiryWrap" class="form-group">
               <label>賞味期限（8桁数字 例: 20271231 または 📅 で選択）</label>
               ${buildSingleExpiryFieldHtml('elExpiry', lot.expiryDate || '')}
             </div>
-          ` : ''}
+          </div>
+
           <div class="form-group">
             <label>保管場所（部屋 → 棚 → 箱 / QRスキャン）</label>
             ${buildLocPickerHtml('elLoc', lot.locId, true)}
           </div>
-          ${!prod.isSupply ? `
-            <label style="display:flex; align-items:center; gap:8px; font-size:14px; margin:0;">
-              <input type="checkbox" id="elExclude" ${lot.excludeFromCalc ? 'checked' : ''} style="width:18px; height:18px;">
-              <span>ペース計測から除外する（登録時から開封済など）</span>
-            </label>
-          ` : ''}
+
+          <div class="form-group">
+            <label>明細の備考（この在庫ごとの個別メモ）</label>
+            <input type="text" id="elLotMemo" value="${esc(lot.memo || '')}" placeholder="例：購入店舗・状態・仕様など">
+          </div>
+
+          <div class="form-group">
+            <label>バーコード / 独自QRコード（任意）</label>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <input type="text" id="elBarcode" value="${esc(lot.barcode || '')}" placeholder="JANまたは独自QR" style="flex:1; min-width:0; padding:9px 10px; font-size:14px;">
+              <button type="button" class="btn btn-secondary btn-sm" style="flex-shrink:0;" data-action="issue-lot-custom-qr" data-prod-id="${esc(prod.prodId)}" data-lot-id="${esc(lot.lotId)}">独自QR発行</button>
+              ${lot.barcode ? `<button type="button" class="btn btn-secondary btn-sm" style="flex-shrink:0;" data-action="copy-url" data-url="${esc(lot.barcode)}" data-msg="コードをコピーしました">コピー</button>` : ''}
+            </div>
+          </div>
+
+          <label id="elExcludeWrap" class="${prod.isSupply ? 'hidden' : ''}" style="display:flex; align-items:center; gap:8px; font-size:14px; margin:0;">
+            <input type="checkbox" id="elExclude" ${lot.excludeFromCalc ? 'checked' : ''} style="width:18px; height:18px;">
+            <span>ペース計測から除外する（登録時から開封済など）</span>
+          </label>
         </div>
-        <button class="btn btn-primary btn-full" data-action="submit-lot-detail" data-lot-id="${esc(lot.lotId)}" data-prod-id="${esc(prod.prodId)}">この在庫の変更を保存</button>
-        <div style="margin-top:16px; padding-top:14px; border-top:0.5px solid var(--border);">
-          <button class="btn btn-danger-soft btn-full" style="margin-top:0;" data-action="delete-lot" data-lot-id="${esc(lot.lotId)}">この在庫（1個）を削除する</button>
+        <button type="button" class="btn btn-primary btn-full" data-action="submit-lot-detail" data-lot-id="${esc(lot.lotId)}" data-prod-id="${esc(prod.prodId)}">この明細の変更を保存</button>
+        <div style="margin-top:14px; padding-top:12px; border-top:0.5px solid var(--border);">
+          <button type="button" class="btn btn-danger-soft btn-full" style="margin-top:0;" data-action="delete-lot" data-lot-id="${esc(lot.lotId)}">この在庫（1個）を削除する</button>
         </div>
       `);
+
       setCascadingLocValue('elLoc', lot.locId);
-      if (!prod.isSupply) bindTaxHint('elPrice', 'elTaxType', 'elTaxHint', () => prod.itemType);
+
+      const getTargetProd = () => findProductById(document.getElementById('elNewProdSel')?.value) || prod;
+      const syncTargetProdUI = () => {
+        const tp = getTargetProd();
+        const box = document.getElementById('elSheetBox');
+        if (box) {
+          box.classList.remove('type-bg-消耗品', 'type-bg-食品', 'type-bg-備品');
+          box.classList.add(`type-bg-${tp.itemType}`);
+        }
+        document.getElementById('elNonSupplyFields')?.classList.toggle('hidden', tp.isSupply);
+        document.getElementById('elExcludeWrap')?.classList.toggle('hidden', tp.isSupply);
+        document.getElementById('elFoodExpirySection')?.classList.toggle('hidden', !tp.isFood);
+        const capLbl = document.getElementById('elCapLabel');
+        if (capLbl) capLbl.textContent = `容量（${tp.unit}）`;
+        const noExpLbl = document.getElementById('elNoExpiryLabel');
+        if (noExpLbl) noExpLbl.textContent = `「${tp.name}」を賞味期限なし（期限ページ対象外）にする`;
+        const noExpChk = document.getElementById('elProdNoExpiry');
+        if (noExpChk) noExpChk.checked = Boolean(tp.noExpiry);
+        document.getElementById('elPrice')?.dispatchEvent(new Event('input'));
+      };
+
+      document.getElementById('elProdFilter')?.addEventListener('input', (ev) => {
+        const sel = document.getElementById('elNewProdSel');
+        const curVal = sel?.value || prod.prodId;
+        if (sel) sel.innerHTML = buildProdOpts(ev.target.value, curVal);
+        syncTargetProdUI();
+      });
+      document.getElementById('elNewProdSel')?.addEventListener('change', syncTargetProdUI);
+      bindTaxHint('elPrice', 'elTaxType', 'elTaxHint', () => getTargetProd().itemType);
     }
 
     function recalcProductLocal(p) {
@@ -4329,7 +4387,7 @@
     }
 
     // 開封・使い切り・廃棄の共通実行（詳細単位＆買う個数指定の買い物リスト連動対応）
-    async function runActualOpenLot(prodId, lotId, addToBuyList, closeModal, buyQty = 1) {
+    async function runActualOpenLot(prodId, lotId, addToBuyList, closeModal, buyQty = 1, buyMemo = '') {
       const qtyNum = Math.max(1, Math.floor(Number(buyQty) || 1));
       const msg = addToBuyList ? `開封しました（買い物リストに+${qtyNum}個）` : '新品を開封しました';
       await runOptimistic(
@@ -4343,7 +4401,7 @@
             p.activeLot = p.activeLots.find(l => !l.excludeFromCalc) || p.activeLots[0] || null;
             p.elapsedDays = 0; p.openDateStr = '今日';
             if (!p.isSupply && addToBuyList) {
-              mutateBuyItemLocal(p, opened.detailName, opened.capacity, opened.barcode, 'add', qtyNum);
+              mutateBuyItemLocal(p, opened.detailName, opened.capacity, opened.barcode, 'add', qtyNum, buyMemo);
             }
             if (p.itemType === '消耗品' && p.hasRate) {
               p.packDays = Math.max(1, Math.round(opened.capacity / p.dailyRate));
@@ -4352,13 +4410,13 @@
             recalcProductLocal(p);
           }
         },
-        () => callServer('openSelectedLot', resolveRealProdId(prodId), lotId, getUserId(), false, Boolean(addToBuyList), qtyNum),
+        () => callServer('openSelectedLot', resolveRealProdId(prodId), lotId, getUserId(), false, Boolean(addToBuyList), qtyNum, buyMemo),
         msg,
         closeModal
       );
     }
 
-    async function runActualFinishLot(prodId, lotId, addToBuyList, closeModal, buyQty = 1) {
+    async function runActualFinishLot(prodId, lotId, addToBuyList, closeModal, buyQty = 1, buyMemo = '') {
       const qtyNum = Math.max(1, Math.floor(Number(buyQty) || 1));
       const msg = addToBuyList ? `使い切りを記録しました（買い物リストに+${qtyNum}個）` : '使い切りを記録しました';
       await runOptimistic(
@@ -4371,18 +4429,18 @@
             p.activeLot = p.activeLots.find(l => !l.excludeFromCalc) || p.activeLots[0] || null;
             if (!p.activeLot) { p.remainDays = null; p.ratio = 0; }
             if (!p.isSupply && addToBuyList) {
-              mutateBuyItemLocal(p, target?.detailName || '', target?.capacity || null, target?.barcode || '', 'add', qtyNum);
+              mutateBuyItemLocal(p, target?.detailName || '', target?.capacity || null, target?.barcode || '', 'add', qtyNum, buyMemo);
             }
             recalcProductLocal(p);
           }
         },
-        () => callServer('finishActiveLot', resolveRealProdId(prodId), getUserId(), Boolean(addToBuyList), lotId || '', qtyNum),
+        () => callServer('finishActiveLot', resolveRealProdId(prodId), getUserId(), Boolean(addToBuyList), lotId || '', qtyNum, buyMemo),
         msg,
         closeModal
       );
     }
 
-    async function runActualDisposeLot(prodId, lotId, lotStatus, addToBuyList, closeModal, buyQty = 1) {
+    async function runActualDisposeLot(prodId, lotId, lotStatus, addToBuyList, closeModal, buyQty = 1, buyMemo = '') {
       const qtyNum = Math.max(1, Math.floor(Number(buyQty) || 1));
       const isOpened = lotStatus === '開封中';
       const baseMsg = isOpened ? '使い切り・消費を記録しました' : '廃棄・消費を記録しました';
@@ -4397,12 +4455,12 @@
             p.activeLot = p.activeLots.find(l => !l.excludeFromCalc) || p.activeLots[0] || null;
             if (!p.activeLot) { p.remainDays = null; p.ratio = 0; }
             if (!p.isSupply && addToBuyList) {
-              mutateBuyItemLocal(p, target?.detailName || '', target?.capacity || null, target?.barcode || '', 'add', qtyNum);
+              mutateBuyItemLocal(p, target?.detailName || '', target?.capacity || null, target?.barcode || '', 'add', qtyNum, buyMemo);
             }
             recalcProductLocal(p);
           }
         },
-        () => callServer('disposeLot', resolveRealProdId(prodId), lotId, getUserId(), Boolean(addToBuyList), qtyNum),
+        () => callServer('disposeLot', resolveRealProdId(prodId), lotId, getUserId(), Boolean(addToBuyList), qtyNum, buyMemo),
         msg,
         closeModal
       );
@@ -4412,6 +4470,8 @@
       store.pendingBuyConfirm = { type, prodId: prod.prodId, lotId: lot ? lot.lotId : '', lotStatus: lotStatus || '', closeModal };
       const qtyEl = document.getElementById('buyConfirmQty');
       if (qtyEl) qtyEl.textContent = '1';
+      const memoEl = document.getElementById('buyConfirmMemo');
+      if (memoEl) memoEl.value = '';
       const detailLabel = (lot && lot.detailName && lot.detailName !== prod.name)
         ? `\n詳細：${lot.detailName}${lot.capacity ? `（${lot.capacity}${prod.unit}）` : ''}`
         : (lot && lot.capacity ? `（${lot.capacity}${prod.unit}）` : '');
@@ -4599,14 +4659,15 @@
         const pending = store.pendingBuyConfirm;
         store.pendingBuyConfirm = null;
         const buyQty = Math.max(1, Math.floor(parseNumInput(document.getElementById('buyConfirmQty')?.textContent, 1)));
+        const buyMemo = (document.getElementById('buyConfirmMemo')?.value || '').trim();
         if (pending) {
           const addBuy = target.dataset.addBuy === '1';
           if (pending.type === 'open') {
-            await runActualOpenLot(pending.prodId, pending.lotId, addBuy, pending.closeModal, buyQty);
+            await runActualOpenLot(pending.prodId, pending.lotId, addBuy, pending.closeModal, buyQty, buyMemo);
           } else if (pending.type === 'finish') {
-            await runActualFinishLot(pending.prodId, pending.lotId, addBuy, pending.closeModal, buyQty);
+            await runActualFinishLot(pending.prodId, pending.lotId, addBuy, pending.closeModal, buyQty, buyMemo);
           } else if (pending.type === 'dispose') {
-            await runActualDisposeLot(pending.prodId, pending.lotId, pending.lotStatus, addBuy, pending.closeModal, buyQty);
+            await runActualDisposeLot(pending.prodId, pending.lotId, pending.lotStatus, addBuy, pending.closeModal, buyQty, buyMemo);
           }
         }
         return;
@@ -4670,21 +4731,13 @@
       if (action === 'set-use-loc-and-scan') {
         const lid = target.dataset.locId || '';
         const loc = store.data.locations.find(l => l.locId === lid);
-        store.scanMode = 'manage';
+        store.scanMode = 'update';
         store.scanUseLocId = lid;
         switchView('scan');
         if (loc) showToast(`在庫操作の対象場所を「${loc.fullName}」にセットしました`);
         return;
       }
-      if (action === 'set-dispose-loc-and-scan') {
-        const lid = target.dataset.locId || '';
-        const loc = store.data.locations.find(l => l.locId === lid);
-        store.scanMode = 'dispose';
-        store.scanUseLocId = lid;
-        switchView('scan');
-        if (loc) showToast(`廃棄対象の場所を「${loc.fullName}」にセットしました`);
-        return;
-      }
+
       if (action === 'open-prod-from-sheet') {
         const pid = target.dataset.prodId || '';
         const bcCode = target.dataset.bcCode || '';
@@ -4927,11 +4980,7 @@
         if (prod) openManageProductSheet(prod, target.dataset.code || '', action === 'expand-manage-all');
         return;
       }
-      if (action === 'expand-dispose-all' || action === 'narrow-dispose-bc') {
-        const prod = findProductById(target.dataset.prodId);
-        if (prod) openDisposeSelectSheet(prod, target.dataset.code || '', action === 'expand-dispose-all');
-        return;
-      }
+
       if (action === 'qr-move-shown-lots') {
         const pid = target.dataset.prodId;
         const prod = findProductById(pid);
@@ -4969,23 +5018,116 @@
         const dName = (document.getElementById('addBuyDetailInput')?.value || '').trim();
         const capVal = parseNumInput(document.getElementById('addBuyCapInput')?.value, 0) || null;
         const qtyVal = Math.max(1, Math.floor(parseNumInput(document.getElementById('addBuyQtyVal')?.textContent, 1)));
+        const memoVal = (document.getElementById('addBuyMemoInput')?.value || '').trim();
         const bcVal = (dName === (picked.detailName || '')) ? (picked.barcode || '') : '';
         runBackgroundSave(
           (d) => {
             const p = d.products.find(x => x.prodId === prod.prodId);
-            if (p) mutateBuyItemLocal(p, dName, capVal, bcVal, 'add', qtyVal);
+            if (p) mutateBuyItemLocal(p, dName, capVal, bcVal, 'add', qtyVal, memoVal);
           },
           () => callServer('updateBuyItem', {
             prodId: resolveRealProdId(prod.prodId),
             detailName: dName,
             capacity: capVal,
             barcode: bcVal,
+            memo: memoVal,
             mode: 'add',
             qty: qtyVal
           }),
           `「${prod.name}」を買い物リストに+${qtyVal}個追加しました`,
           ''
         );
+        return;
+      }
+      if (action === 'open-buy-memo-sheet') {
+        const prod = findProductById(target.dataset.prodId);
+        if (prod) {
+          openBuyMemoSheet(prod, target.dataset.detailName || '', target.dataset.cap || '', target.dataset.memo || '');
+        }
+        return;
+      }
+      if (action === 'submit-buy-memo') {
+        const prod = findProductById(target.dataset.prodId);
+        if (!prod) return;
+        const dName = target.dataset.detailName || '';
+        const capVal = Number(target.dataset.cap) > 0 ? Number(target.dataset.cap) : null;
+        const memoVal = (document.getElementById('editBuyMemoInput')?.value || '').trim();
+        runBackgroundSave(
+          (d) => {
+            const p = d.products.find(x => x.prodId === prod.prodId);
+            if (p) mutateBuyItemLocal(p, dName, capVal, '', 'memo', 0, memoVal);
+          },
+          () => callServer('updateBuyItem', {
+            prodId: resolveRealProdId(prod.prodId),
+            detailName: dName,
+            capacity: capVal,
+            memo: memoVal,
+            mode: 'memo',
+            qty: 0
+          }),
+          '買い物メモを保存しました',
+          ''
+        );
+        return;
+      }
+      if (action === 'open-prod-qr-sheet') {
+        const prod = findProductById(target.dataset.prodId);
+        if (prod) openProdQrSheet(prod);
+        return;
+      }
+      if (action === 'issue-custom-qr') {
+        const prod = findProductById(target.dataset.prodId);
+        if (!prod) return;
+        const dName = (document.getElementById('qrIssueDetailName')?.value || '').trim();
+        const capVal = prod.isSupply ? null : (parseNumInput(document.getElementById('qrIssueCap')?.value, 0) || null);
+        const orig = target.textContent;
+        target.disabled = true; target.textContent = '発行中...';
+        try {
+          const fresh = await callServer('issueCustomQrForProduct', {
+            prodId: resolveRealProdId(prod.prodId),
+            detailName: dName,
+            capacity: capVal,
+            lotId: '',
+            userId: getUserId()
+          });
+          const issued = fresh.issuedCode || '';
+          saveCache(fresh);
+          renderAll(fresh);
+          const updatedProd = findProductById(prod.prodId);
+          if (updatedProd) openProdQrSheet(updatedProd);
+          showToast(issued ? `独自QR「${issued}」を発行しました` : '独自QRを発行しました');
+        } catch (err) {
+          showToast('発行エラー: ' + (err?.message || '通信失敗'));
+          target.disabled = false; target.textContent = orig;
+        }
+        return;
+      }
+      if (action === 'issue-lot-custom-qr') {
+        const targetProd = findProductById(document.getElementById('elNewProdSel')?.value) || findProductById(target.dataset.prodId);
+        if (!targetProd) return;
+        const dName = (document.getElementById('elDetailName')?.value || '').trim();
+        const capVal = targetProd.isSupply ? null : (parseNumInput(document.getElementById('elCap')?.value, 0) || null);
+        const orig = target.textContent;
+        target.disabled = true; target.textContent = '発行中...';
+        try {
+          const fresh = await callServer('issueCustomQrForProduct', {
+            prodId: resolveRealProdId(targetProd.prodId),
+            detailName: dName,
+            capacity: capVal,
+            lotId: target.dataset.lotId || '',
+            userId: getUserId()
+          });
+          const issued = fresh.issuedCode || '';
+          saveCache(fresh);
+          renderAll(fresh);
+          const bcInput = document.getElementById('elBarcode');
+          if (bcInput && issued) bcInput.value = issued;
+          showToast(issued ? `独自QR「${issued}」を発行・セットしました` : '独自QRを発行しました');
+        } catch (err) {
+          showToast('発行エラー: ' + (err?.message || '通信失敗'));
+        } finally {
+          target.disabled = false; target.textContent = orig;
+        }
         return;
       }
       if (action === 'step-buy-item') {
@@ -5055,7 +5197,7 @@
         return;
       }
       if (action === 'toggle-camera') { if (html5Qr && html5Qr.isScanning) await stopCamera(); else { store.scanLocked = false; await startCamera(); } return; }
-      if (action === 'scan-use-from-loc') { store.scanMode = 'manage'; store.scanUseLocId = target.dataset.locId; switchView('scan'); return; }
+      if (action === 'scan-use-from-loc') { store.scanMode = 'update'; store.scanUseLocId = target.dataset.locId; switchView('scan'); return; }
       if (action === 'scan-buy-into-loc') { store.scanMode = 'buy'; store.scanBuyLocId = target.dataset.locId; switchView('scan'); return; }
       if (action === 'scan-for-buy-product') {
         store.scanMode = 'buy';
@@ -5282,17 +5424,20 @@
         const barcodeVal = (document.getElementById('mBarcode')?.value || '').trim();
         const allowExp = isFood && (!prod.noExpiry || Boolean(document.getElementById('mForceExpiry')?.checked));
 
+        const lotMemoVal = (document.getElementById('mLotMemo')?.value || '').trim();
+        const detailNameVal = (document.getElementById('mDetailName')?.value || '').trim();
         const payload = isSupply ? {
-          prodId: pid, capacity: 1, count: qty, locId: locId, barcode: barcodeVal, userId: getUserId()
+          prodId: pid, detailName: detailNameVal, capacity: 1, count: qty, locId: locId, barcode: barcodeVal, lotMemo: lotMemoVal, userId: getUserId()
         } : {
           prodId: pid,
-          detailName: (document.getElementById('mDetailName')?.value || '').trim(),
+          detailName: detailNameVal,
           capacity: capNum,
           count: qty,
           price: priceNum,
           taxType: document.getElementById('mTaxType')?.value || '税抜',
           locId: locId,
           barcode: barcodeVal,
+          lotMemo: lotMemoVal,
           expiryDates: (allowExp && document.getElementById('mExpiryList')) ? readPerItemExpiryInputs('mExpiryList') : [],
           openImmediately: Boolean(document.getElementById('mOpenNow')?.checked),
           excludeFromCalc: Boolean(document.getElementById('mOpenNow')?.checked),
@@ -5325,7 +5470,8 @@
                   expiryDate: (isFood && payload.expiryDates) ? (payload.expiryDates[k] || '') : '',
                   detailName: payload.detailName || '',
                   excludeFromCalc: Boolean(isFirstOpen && payload.excludeFromCalc),
-                  barcode: barcodeVal
+                  barcode: barcodeVal,
+                  memo: lotMemoVal
                 };
                 if (isFirstOpen) {
                   p.activeLots = [...getActiveLots(p), newLot];
@@ -5350,19 +5496,22 @@
         return;
       }
 
-      // 1個単位の詳細編集・削除
+      // 1個単位の明細フル編集・表示名変更・削除
       if (action === 'open-lot-detail') {
-        const prod = store.data.products.find(p => p.prodId === target.dataset.prodId);
-        let lot = prod?.unopenedLots.find(l => l.lotId === target.dataset.lotId);
-        if (!lot && prod?.activeLot?.lotId === target.dataset.lotId) lot = prod.activeLot;
+        const prod = findProductById(target.dataset.prodId);
+        const lot = prod ? [...getActiveLots(prod), ...prod.unopenedLots].find(l => l.lotId === target.dataset.lotId) : null;
         if (prod && lot) openLotDetailEditSheet(prod, lot);
         return;
       }
       if (action === 'submit-lot-detail') {
-        const prod = store.data.products.find(p => p.prodId === target.dataset.prodId);
-        if (prod && !prod.isSupply && !requireField(document.getElementById('elCap'), '容量を1以上で入力してください', true)) return;
+        const oldProd = findProductById(target.dataset.prodId);
+        const newProdIdRaw = document.getElementById('elNewProdSel')?.value || target.dataset.prodId;
+        const targetProd = findProductById(newProdIdRaw) || oldProd;
+        if (!oldProd || !targetProd) return;
+
+        if (!targetProd.isSupply && !requireField(document.getElementById('elCap'), '容量を1以上で入力してください', true)) return;
         const elExpEl = document.getElementById('elExpiry');
-        if (elExpEl && elExpEl.value.trim() && normalizeExpiryInput(elExpEl.value) === null) {
+        if (targetProd.isFood && elExpEl && elExpEl.value.trim() && normalizeExpiryInput(elExpEl.value) === null) {
           elExpEl.classList.add('input-invalid');
           elExpEl.focus();
           showToast('賞味期限の形式が正しくありません（例: 20271231 または 2027-12-31）');
@@ -5370,54 +5519,88 @@
           return;
         }
         const noExpChk = document.getElementById('elProdNoExpiry');
+        const nextStatus = targetProd.isSupply ? '未開封' : (document.getElementById('elStatus')?.value || '未開封');
+        const isProdChanged = targetProd.prodId !== oldProd.prodId;
+
         const payload = {
           lotId: target.dataset.lotId,
+          newProdId: isProdChanged ? resolveRealProdId(targetProd.prodId) : '',
           locId: document.getElementById('elLoc').value,
-          detailName: document.getElementById('elDetailName') ? document.getElementById('elDetailName').value : '',
-          capacity: document.getElementById('elCap') ? document.getElementById('elCap').value : 1,
-          price: document.getElementById('elPrice') ? document.getElementById('elPrice').value : 0,
+          detailName: (document.getElementById('elDetailName')?.value || '').trim(),
+          capacity: targetProd.isSupply ? 1 : parseNumInput(document.getElementById('elCap')?.value, 1),
+          status: nextStatus,
+          price: targetProd.isSupply ? 0 : Math.max(0, parseNumInput(document.getElementById('elPrice')?.value, 0)),
           taxType: document.getElementById('elTaxType') ? document.getElementById('elTaxType').value : '税抜',
           expiryDate: (() => {
+            if (!targetProd.isFood) return '';
             const el = document.getElementById('elExpiry');
             if (!el) return '';
             const norm = normalizeExpiryInput(el.value);
             return norm === null ? '' : norm;
           })(),
-          noExpiry: noExpChk ? noExpChk.checked : undefined,
-          excludeFromCalc: document.getElementById('elExclude') ? document.getElementById('elExclude').checked : false,
+          noExpiry: (targetProd.isFood && noExpChk) ? noExpChk.checked : undefined,
+          memo: (document.getElementById('elLotMemo')?.value || '').trim(),
+          barcode: (document.getElementById('elBarcode')?.value || '').trim(),
+          excludeFromCalc: (!targetProd.isSupply && nextStatus === '開封中' && document.getElementById('elExclude')) ? document.getElementById('elExclude').checked : false,
           userId: getUserId()
         };
         const lid = payload.lotId;
-        const pid = target.dataset.prodId;
+        const oldPid = oldProd.prodId;
+        const newPid = targetProd.prodId;
         const locObj = store.data.locations.find(l => l.locId === payload.locId);
+
         runBackgroundSave(
           (d) => {
-            const p = d.products.find(x => x.prodId === pid);
-            if (!p) return;
-            if (p.isFood && typeof payload.noExpiry === 'boolean') {
-              p.noExpiry = payload.noExpiry;
-              p.dailyRateStr = p.noExpiry ? '食品（期限なし）' : '食品';
+            const pOld = d.products.find(x => x.prodId === oldPid);
+            const pDst = d.products.find(x => x.prodId === newPid);
+            if (!pOld || !pDst) return;
+
+            let movingLot = [...getActiveLots(pOld), ...pOld.unopenedLots].find(l => l.lotId === lid);
+            if (!movingLot) return;
+
+            // 元リストから一旦除去
+            pOld.activeLots = getActiveLots(pOld).filter(l => l.lotId !== lid);
+            pOld.unopenedLots = pOld.unopenedLots.filter(l => l.lotId !== lid);
+
+            // 明細フィールド更新
+            movingLot.locId = payload.locId;
+            movingLot.locName = locObj ? locObj.fullName : '';
+            movingLot.detailName = payload.detailName;
+            movingLot.capacity = payload.capacity;
+            movingLot.status = nextStatus;
+            movingLot.expiryDate = payload.expiryDate;
+            movingLot.memo = payload.memo;
+            movingLot.barcode = payload.barcode;
+            movingLot.excludeFromCalc = payload.excludeFromCalc;
+            if (!pDst.isSupply) {
+              const rawP = payload.price;
+              movingLot.inputPrice = rawP || null;
+              movingLot.taxType = payload.taxType;
+              movingLot.price = rawP > 0 ? (payload.taxType === '税抜' ? Math.round(rawP * (pDst.isFood ? 1.08 : 1.10)) : Math.round(rawP)) : null;
+            } else {
+              movingLot.price = null; movingLot.inputPrice = null;
             }
-            const lot = [...getActiveLots(p), ...p.unopenedLots].find(l => l.lotId === lid);
-            if (lot) {
-              lot.locId = payload.locId;
-              lot.locName = locObj ? locObj.fullName : '';
-              lot.detailName = payload.detailName;
-              if (!p.isSupply) lot.capacity = Number(payload.capacity) || lot.capacity;
-              lot.expiryDate = payload.expiryDate;
-              lot.excludeFromCalc = payload.excludeFromCalc;
-              if (!p.isSupply) {
-                const rawP = Number(payload.price) || 0;
-                lot.inputPrice = rawP || null;
-                lot.taxType = payload.taxType;
-                lot.price = rawP > 0 ? (payload.taxType === '税抜' ? Math.round(rawP * (p.isFood ? 1.08 : 1.10)) : Math.round(rawP)) : null;
-              }
+
+            if (pDst.isFood && typeof payload.noExpiry === 'boolean') {
+              pDst.noExpiry = payload.noExpiry;
+              pDst.dailyRateStr = pDst.noExpiry ? '食品（期限なし）' : '食品';
             }
-            recalcProductLocal(p);
+            if (payload.barcode && !(pDst.barcodes || []).includes(payload.barcode)) {
+              pDst.barcodes = [...(pDst.barcodes || []), payload.barcode];
+              pDst.barcodeInfos = [...(pDst.barcodeInfos || []), { code: payload.barcode, capacity: pDst.isSupply ? null : payload.capacity, detailName: payload.detailName }];
+            }
+
+            if (nextStatus === '開封中') {
+              pDst.activeLots = [...getActiveLots(pDst), movingLot];
+            } else {
+              pDst.unopenedLots.push(movingLot);
+            }
+            recalcProductLocal(pOld);
+            if (pDst !== pOld) recalcProductLocal(pDst);
           },
           () => callServer('updateLotDetail', payload),
-          '変更を保存しています...',
-          '在庫の詳細を更新しました'
+          isProdChanged ? `表示名を「${targetProd.name}」へ変更中...` : '変更を保存しています...',
+          isProdChanged ? `表示名を「${targetProd.name}」へ変更しました` : '明細の詳細を更新しました'
         );
         return;
       }
@@ -5605,6 +5788,7 @@
         const taxVal = isSupply ? '税込' : document.getElementById('npTaxType').value;
         const locVal = document.getElementById('npLoc').value;
         const memoVal = document.getElementById('npMemo').value.trim();
+        const lotMemoVal = (document.getElementById('npLotMemo')?.value || '').trim();
         const addBuyVal = !isSupply && openNow && Boolean(document.getElementById('npAddBuy')?.checked);
         const uid = getUserId();
         const locObj = store.data.locations.find(l => l.locId === locVal);
@@ -5632,6 +5816,7 @@
             openImmediately: !existingProd.isSupply && openNow,
             excludeFromCalc: !existingProd.isSupply && openNow,
             addToBuyList: !existingProd.isSupply && addBuyVal,
+            lotMemo: lotMemoVal,
             userId: uid
           };
 
@@ -5705,6 +5890,7 @@
           noExpiry: noExpiry,
           expiryDates: expiryDates,
           memo: memoVal,
+          lotMemo: lotMemoVal,
           userId: uid
         };
 
@@ -5728,7 +5914,9 @@
                 locName: locObj ? locObj.fullName : '',
                 expiryDate: (isFood && !noExpiry) ? (expiryDates[k] || '') : '',
                 detailName: detailNameVal,
-                excludeFromCalc: Boolean(isOpen)
+                excludeFromCalc: Boolean(isOpen),
+                barcode: barcodeVal,
+                memo: lotMemoVal
               };
               if (isOpen) activeLots.push(lot);
               else unopenedLots.push(lot);
@@ -5822,6 +6010,7 @@
           openImmediately: openNow,
           excludeFromCalc: openNow,
           addToBuyList: !isSupply && openNow && Boolean(document.getElementById('bindAddBuy')?.checked),
+          lotMemo: (document.getElementById('bindLotMemo')?.value || '').trim(),
           fromBuyList: target.dataset.fromBuy === '1',
           userId: getUserId()
         };
@@ -5857,7 +6046,9 @@
                 locName: locObj ? locObj.fullName : '',
                 expiryDate: allowExpiry ? (payload.expiryDates[k] || '') : '',
                 detailName: payload.detailName,
-                excludeFromCalc: Boolean(isFirstOpen)
+                excludeFromCalc: Boolean(isFirstOpen),
+                barcode: barcodeVal,
+                memo: payload.lotMemo
               };
               if (isFirstOpen) {
                 p.activeLots = [...getActiveLots(p), lot];
@@ -5918,9 +6109,15 @@
         downloadCsv('locations_qr.csv', rows); showToast('場所QR用CSVを出力しました'); return;
       }
       if (action === 'export-prod-csv') {
-        const rows = [['商品ID', '種別', '登録名称', 'QR用データ']];
-        store.data.products.forEach(p => rows.push([p.prodId, p.itemType, p.name, `PROD:${p.prodId}`]));
-        downloadCsv('products_qr.csv', rows); showToast('商品QR用CSVを出力しました'); return;
+        const rows = [['商品ID', '種別', 'QR種別', '表示名', '詳細名称・容量', 'QR用データ']];
+        store.data.products.forEach(p => {
+          rows.push([p.prodId, p.itemType, '表示名QR', p.name, '', `PROD:${p.prodId}`]);
+          (p.barcodeInfos || []).filter(b => b.code.startsWith('ITEM:')).forEach(b => {
+            const sub = `${b.detailName || ''}${(!p.isSupply && b.capacity) ? ` (${b.capacity}${p.unit})` : ''}`.trim();
+            rows.push([p.prodId, p.itemType, '独自QR', p.name, sub, b.code]);
+          });
+        });
+        downloadCsv('products_qr.csv', rows); showToast('商品・独自QR用CSVを出力しました'); return;
       }
     });
 
